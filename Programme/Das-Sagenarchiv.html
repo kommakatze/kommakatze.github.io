@@ -1,0 +1,1582 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<!-- EINWILLIGUNG -->
+<script>
+/* EINWILLIGUNG v1 – Speichern auf diesem Gerät nur mit Einwilligung (wie Silbenexpress und Kommas Zählrahmen)
+   Quelle: assets/js/einwilligung.js. Dieser Block steckt wortgleich in jedem Spiel, das etwas speichert,
+   damit die Spiele auch einzeln und offline laufen. Nach einer Änderung hier: python3 werkzeuge/einwilligung_einbauen.py
+
+   - Beim ersten Start fragt ein Fenster „Eine Frage an die Erwachsenen“.
+   - „Ja, merken“: Die Einwilligung (kommas-einwilligung-v1) gilt für alle Spiele dieser Website.
+   - „Nein, nichts speichern“: Es wird nichts gespeichert, auch nicht die Antwort. Beim nächsten Start fragt das Spiel erneut.
+   - Widerruf unter „Für Lehrkräfte“ → „Auf diesem Gerät merken: Nicht merken“: Alle Spielstände dieser Website werden gelöscht.
+   Rechtsgrundlage: Art. 6 Abs. 1 lit. a DSGVO, § 25 Abs. 1 TDDDG.
+
+   Für das Spiel: KommaSpeicher.darf() vor jedem Lesen und Schreiben prüfen;
+   KommaSpeicher.frage(name, beiJa) einmal beim Start aufrufen;
+   KommaSpeicher.setze(true|false) für den Schalter im Lehrkräfte-Menü; KommaSpeicher.beiAenderung(fn). */
+(function () {
+  'use strict';
+  if (window.KommaSpeicher) return;
+  var SCHLUESSEL = 'kommas-einwilligung-v1';
+  /* Alle Speicherstände der Sprachdetektei: werden beim Widerruf gelöscht */
+  var PRAEFIXE = ['kommas-einwilligung', 'abteil7', 'kasusteich', 'zeitfaden', 'wortwurfbude', 'faelscherwerkstatt', 'sagenarchiv'];  /* zeitfaden: altes Spiel, Stände werden weiter mitgelöscht */
+  var DATENSCHUTZ = 'https://www.kommakatze.de/datenschutz.html';
+  var zustand = null;          /* true = ja, false = nein (nur für diesen Aufruf), null = noch nicht gefragt */
+  var hoerer = [];
+
+  function lies() { try { return localStorage.getItem(SCHLUESSEL) === 'ja'; } catch (e) { return false; } }
+  if (lies()) zustand = true;
+
+  function loescheAlles() {
+    try {
+      var weg = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || '';
+        if (PRAEFIXE.some(function (p) { return k.indexOf(p) === 0; })) weg.push(k);
+      }
+      weg.forEach(function (k) { localStorage.removeItem(k); });
+      /* Kommas Bilderbuch-Werkstatt speichert in IndexedDB */
+      if (window.indexedDB) indexedDB.deleteDatabase('kommas-bilderbuch-werkstatt');
+    } catch (e) { /* ohne Speicher gibt es nichts zu löschen */ }
+  }
+
+  function setze(ja) {
+    zustand = !!ja;
+    if (ja) { try { localStorage.setItem(SCHLUESSEL, 'ja'); } catch (e) {} }
+    else loescheAlles();
+    hoerer.forEach(function (fn) { try { fn(zustand); } catch (e) {} });
+  }
+
+  function stil() {
+    if (document.getElementById('komma-einwilligung-stil')) return;
+    var s = document.createElement('style');
+    s.id = 'komma-einwilligung-stil';
+    s.textContent =
+      '.ke-hg{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(30,20,40,.6)}' +
+      '.ke-karte{max-width:460px;width:100%;max-height:calc(100% - 32px);overflow:auto;background:#FFFDF6;color:#2A2138;border:4px solid #2A2138;border-radius:18px;box-shadow:6px 6px 0 #2A2138;padding:20px 22px;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:left}' +
+      '.ke-karte h2{margin:0 0 8px;font-size:1.25rem;line-height:1.25}' +
+      '.ke-karte p{margin:0 0 10px}' +
+      '.ke-reihe{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 8px}' +
+      '.ke-knopf{flex:1 1 160px;font:inherit;font-weight:700;padding:10px 14px;border:3px solid #2A2138;border-radius:12px;cursor:pointer;color:#2A2138}' +
+      '.ke-ja{background:#BFEBD8}.ke-nein{background:#F7E08A}' +
+      '.ke-knopf:focus-visible,.ke-link:focus-visible{outline:3px dashed #D94F5C;outline-offset:3px}.ke-karte:focus{outline:none}' +
+      '.ke-link{color:#5A4A9E;font-weight:700}' +
+      '.ke-klein{font-size:.85rem;color:#5B5070}';
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  /* Fragt einmal, solange nicht eingewilligt wurde; beiJa() läuft nach „Ja, merken“ */
+  /* was (optional): was gemerkt wird, z. B. „deine Bücher, Bilder und Einstellungen“ */
+  function frage(name, beiJa, was) {
+    if (zustand !== null) return;
+    var los = function () {
+      if (zustand !== null || document.querySelector('.ke-hg')) return;
+      stil();
+      var vorher = document.activeElement;
+      var hg = document.createElement('div');
+      hg.className = 'ke-hg';
+      hg.innerHTML =
+        '<div class="ke-karte" role="dialog" aria-modal="true" aria-labelledby="ke-titel" aria-describedby="ke-text" tabindex="-1">' +
+        '<h2 id="ke-titel">Eine Frage an die Erwachsenen</h2>' +
+        '<p id="ke-text"></p>' +
+        '<p>Die Angaben bleiben im Browser dieses Geräts und gelten für alle Spiele der Sprachdetektei. Es werden keine Cookies gesetzt, keine Namen gespeichert und keine Daten übertragen. Ändern lässt sich das jederzeit unter „Für Lehrkräfte“ bzw. in den Einstellungen.</p>' +
+        '<div class="ke-reihe"><button type="button" class="ke-knopf ke-ja">Ja, merken</button><button type="button" class="ke-knopf ke-nein">Nein, nichts speichern</button></div>' +
+        '<p class="ke-klein">Ohne Speichern funktioniert alles, der Stand ist aber nach dem Schließen weg. <a class="ke-link" href="' + DATENSCHUTZ + '" target="_blank" rel="noopener">Datenschutzerklärung lesen</a></p>' +
+        '</div>';
+      hg.querySelector('#ke-text').textContent = 'Darf „' + name + '“ auf diesem Gerät merken, ' + (was || 'wie weit gespielt wurde (Fortschritt, Sticker und Einstellungen)') + '?';
+      var zu = function (ja) {
+        if (hg.parentNode) hg.parentNode.removeChild(hg);
+        setze(ja);
+        if (ja && typeof beiJa === 'function') { try { beiJa(); } catch (e) {} }
+        if (vorher && vorher.focus && document.contains(vorher)) { try { vorher.focus(); } catch (e) {} }
+      };
+      hg.querySelector('.ke-ja').addEventListener('click', function () { zu(true); });
+      hg.querySelector('.ke-nein').addEventListener('click', function () { zu(false); });
+      /* Tab bleibt im Fenster */
+      hg.addEventListener('keydown', function (e) {
+        if (e.key !== 'Tab') return;
+        var f = hg.querySelectorAll('button,a');
+        var erst = f[0], letzt = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === erst) { e.preventDefault(); letzt.focus(); }
+        else if (!e.shiftKey && document.activeElement === letzt) { e.preventDefault(); erst.focus(); }
+      });
+      document.body.appendChild(hg);
+      hg.querySelector('.ke-karte').focus();
+    };
+    if (document.body) los(); else document.addEventListener('DOMContentLoaded', los);
+  }
+
+  window.KommaSpeicher = {
+    darf: function () { return zustand === true; },
+    gefragt: function () { return zustand !== null; },
+    setze: setze,
+    frage: frage,
+    beiAenderung: function (fn) { hoerer.push(fn); },
+    TEXT_AN: 'Merken',
+    TEXT_AUS: 'Nicht merken',
+    TITEL: 'Auf diesem Gerät merken'
+  };
+})();
+/* EINWILLIGUNG ENDE */
+</script>
+<!-- /EINWILLIGUNG -->
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Zeitformen üben mit Sagen aus Griechenland und Rom, deutschen Ritter- und Heldensagen und bayerischen Heimatsagen.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0xIC0xIDEyIDEyIiBzaGFwZS1yZW5kZXJpbmc9ImNyaXNwRWRnZXMiPgogIDxyZWN0IHg9Ii0xIiB5PSItMSIgd2lkdGg9IjEyIiBoZWlnaHQ9IjEyIiBmaWxsPSIjRkZGNERFIi8+CiAgPHBhdGggZmlsbD0iI0U4QTM1QyIgZD0iTTAgMGgxdjFoLTF6TTkgMGgxdjFoLTF6TTAgMWgydjFoLTJ6TTggMWgydjFoLTJ6TTAgMmgxdjFoLTF6TTIgMmgxdjFoLTF6TTcgMmgxdjFoLTF6TTkgMmgxdjFoLTF6TTAgM2gxMHYxaC0xMHpNMCA0aDEwdjFoLTEwek0wIDVoMnYxaC0yek00IDVoMnYxaC0yek04IDVoMnYxaC0yek0wIDZoMnYxaC0yek0zIDZoM3YxaC0zek03IDZoM3YxaC0zek0wIDdoNHYxaC00ek02IDdoNHYxaC00ek0xIDhoOHYxaC04ek0yIDloNnYxaC02eiIvPgogIDxwYXRoIGZpbGw9IiNDNDdBM0EiIGQ9Ik00IDNoMnYxaC0yek0wIDRoMXYxaC0xek05IDRoMXYxaC0xeiIvPgogIDxwYXRoIGZpbGw9IiNGNEE2QjgiIGQ9Ik0xIDJoMXYxaC0xek04IDJoMXYxaC0xek00IDdoMnYxaC0yeiIvPgogIDxwYXRoIGZpbGw9IiM2Q0MwN0EiIGQ9Ik0yIDVoMnYxaC0yek02IDVoMnYxaC0yek0yIDZoMXYxaC0xek02IDZoMXYxaC0xeiIvPgogIDxwYXRoIGZpbGw9IiMyQTIxMzgiIGQ9Ik0zIDZoMXYxaC0xek03IDZoMXYxaC0xeiIvPgo8L3N2Zz4=">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Das Sagenarchiv – Komma ermittelt</title>
+<script>
+/* Läuft das Spiel in der Detektei (als iframe), zeigt deren Leiste Impressum, Datenschutz und Lizenzen; die eigenen Links entfallen dann */
+try{if(window.top!==window.self)document.documentElement.classList.add('eingebettet');}catch(e){document.documentElement.classList.add('eingebettet');}
+</script>
+<style>
+/* Das Sagenarchiv – gleiche Bildsprache wie Der Zeitfaden: Nacht + Pastellpapier, Systemschriften.
+   Spielfläche: links die Karteikarte mit der ganzen Sage, rechts der Auftrag mit Kärtchen und Kommas Zeile. */
+:root{
+  --night:#2b2546; --night-2:#3a3260; --night-3:#4d4478;
+  --paper:#f8efdd; --paper-2:#efe2c8; --ink:#3b2f45; --ink-soft:#6c5d73;
+  --gold:#e9b949; --gold-soft:#f6dc93; --rose:#e8a5b5; --sage:#a8c8a0;
+  --line:#c3d3ea; --margin:#e08585; --ok:#6fae7a; --bad:#f7e3df;
+  --t-pq:#c4b0e0; --t-pt:#f0b3c2; --t-pf:#f6c79a; --t-pr:#b7d9a8; --t-f1:#a9cbec; --t-f2:#9fd6cc;
+  --k-gr:#4f7fb8; --k-rit:#8c5aa8; --k-bay:#4f9c6f;
+  --f-book:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --f-px:ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Courier New",monospace;
+  --f-ui:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --bx:0 -3px 0 0 var(--ink),0 3px 0 0 var(--ink),-3px 0 0 0 var(--ink),3px 0 0 0 var(--ink);
+  color-scheme:dark;
+}
+[hidden]{display:none!important}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--night);color:var(--paper);font-family:var(--f-ui);font-size:16px;
+  background-image:radial-gradient(circle at 12% 18%,#ffffff22 0 1px,transparent 2px),radial-gradient(circle at 78% 9%,#ffffff1c 0 1px,transparent 2px);background-size:180px 180px,240px 240px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));overflow-x:hidden}
+#app{min-height:100%;display:flex;flex-direction:column;max-width:1180px;margin:0 auto}
+.screen{flex:1;display:flex;flex-direction:column;min-height:0;padding-block:10px}
+canvas.pix{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px dashed var(--gold);outline-offset:3px}
+.btn{border:0;background:var(--gold-soft);color:var(--ink);font-family:var(--f-px);font-weight:700;font-size:1rem;padding:.7em 1.1em;box-shadow:var(--bx),inset 0 -4px 0 0 #00000022;transition:transform .08s}
+.btn:hover{background:#fbe6ad}.btn:active{transform:translateY(2px)}
+.btn.big{font-size:1.15rem;padding:.9em 1.3em}
+.btn.rose{background:var(--rose)}.btn.sage{background:var(--sage)}.btn.lilac{background:var(--t-pq)}.btn.blue{background:var(--t-f1)}
+.btn.ghost{background:var(--night-2);color:var(--paper);box-shadow:0 0 0 3px #00000066}.btn.ghost:hover{background:var(--night-3)}
+.btn.small{font-size:.85rem;padding:.45em .7em}
+.ico{border:0;background:#2b2546cc;color:var(--paper);font-family:var(--f-px);font-weight:700;font-size:1.1rem;width:44px;height:44px;flex:none;box-shadow:0 0 0 3px #00000055}
+
+/* Titel */
+#s-title{align-items:center;gap:16px}#s-title .cover{margin-top:auto}#s-title .titlefoot{margin-bottom:auto}
+.cover{background:linear-gradient(#6d5a8a,#5b4a78);padding:22px;max-width:640px;width:100%;display:grid;gap:14px;box-shadow:0 -4px 0 0 var(--ink),0 4px 0 0 var(--ink),-4px 0 0 0 var(--ink),4px 0 0 0 var(--ink),12px 14px 0 0 #00000040}
+.cover .frame{background:var(--paper);padding:8px;box-shadow:inset 0 0 0 3px var(--gold)}
+.cover canvas{width:100%;height:auto}
+.eyebrow{font-family:var(--f-px);font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold-soft);margin:0}
+h1{font-family:var(--f-book);font-size:clamp(2.3rem,7vw,3.6rem);line-height:1;margin:0;text-wrap:balance;text-shadow:3px 3px 0 var(--ink)}
+.sub{margin:0;font-family:var(--f-book);font-size:1.1rem;line-height:1.45;color:#f3e6f6}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:6px}.menu .btn{width:100%}
+.titlefoot{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:center;font-size:.85rem;color:#cfc6e6}
+.linkbtn{background:none;border:0;color:#cfc6e6;text-decoration:underline;text-underline-offset:3px;padding:4px}
+.eingebettet .nur-allein{display:none}
+.hold{position:relative;overflow:hidden;background:none;border:0;color:#a79fc7;font-family:var(--f-px);font-size:.68rem;padding:.35em .6em;box-shadow:0 0 0 1px #ffffff22}
+.hold .fill{position:absolute;inset:0 auto 0 0;width:0;background:#e9b94955}.hold .lbl{position:relative}
+.stufe-info{font-family:var(--f-px);font-size:.75rem;color:var(--gold-soft);text-align:center;margin:0}
+
+/* Archiv: drei Regale */
+.bar{display:flex;align-items:center;gap:10px;padding-bottom:10px}
+.bar .ttl{flex:1;min-width:0;font-family:var(--f-book);font-size:1.3rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.archiv{background:var(--paper);color:var(--ink);padding:20px clamp(14px,3vw,34px);width:100%;max-width:980px;margin:0 auto;box-shadow:0 -4px 0 0 var(--ink),0 4px 0 0 var(--ink),-4px 0 0 0 var(--ink),4px 0 0 0 var(--ink),10px 12px 0 0 #00000040}
+.archiv>h2{font-family:var(--f-book);font-size:1.8rem;margin:0 0 4px}
+.archiv .lead{margin:0 0 6px;color:var(--ink-soft);font-family:var(--f-book);font-size:1.05rem}
+.regal{margin-top:18px}
+.regal h3{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-family:var(--f-px);font-size:.85rem;letter-spacing:.12em;text-transform:uppercase}
+.regal h3 i{display:block;width:16px;height:16px;background:var(--k);box-shadow:0 0 0 2px var(--ink)}
+.regal h3 small{font-family:var(--f-book);font-size:.95rem;letter-spacing:0;text-transform:none;color:var(--ink-soft)}
+.faecher{list-style:none;margin:0;padding:10px 10px 14px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;background:#e7d6b6;box-shadow:inset 0 -8px 0 #b8956a,0 0 0 3px var(--ink)}
+.sage-btn{width:100%;height:100%;display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:center;background:#fffaf0;border:0;padding:10px;text-align:left;color:var(--ink);box-shadow:0 0 0 2px var(--ink),4px 4px 0 #00000026}
+@media (hover:hover){.sage-btn:hover{background:var(--gold-soft)}}
+.sage-btn canvas{width:48px;height:48px}
+.sage-btn b{display:block;font-family:var(--f-book);font-size:1.08rem;line-height:1.2}
+.sage-btn small{display:block;font-family:var(--f-px);font-size:.7rem;color:var(--ink-soft);margin-top:3px}
+.sage-btn .ok{color:#3f7d4a;font-weight:700}
+
+/* Spielfläche */
+#s-play{padding-block:10px;flex:none;height:100vh;height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+.top{display:flex;align-items:center;gap:10px;padding-bottom:10px}
+.top .ttl{flex:1;min-width:0;text-align:center;font-family:var(--f-px);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .ttl small{color:var(--gold-soft);font-variant-numeric:tabular-nums;margin-left:8px;font-size:.85rem}
+.play{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+.karte{position:relative;background:#fdfbf4;color:var(--ink);box-shadow:var(--bx),8px 8px 0 #00000040;min-height:0;overflow:auto;padding:16px clamp(16px,2.6vw,30px) 22px clamp(40px,5vw,58px);
+  background-image:repeating-linear-gradient(transparent 0 35px,var(--line) 35px 36px);background-position:0 70px}
+.karte::before{content:"";position:absolute;top:0;bottom:0;left:clamp(26px,3.4vw,40px);width:2px;background:var(--margin)}
+.kopf{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.kopf canvas{width:44px;height:44px;flex:none}
+.kopf .stamp{display:block}
+.kopf h2{margin:2px 0 0;font-family:var(--f-book);font-size:1.5rem;line-height:1.15}
+.stamp{font-family:var(--f-px);font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--margin)}
+.text{font-family:var(--f-book);font-size:clamp(1.12rem,1.7vw,1.3rem);line-height:36px;margin:8px 0 0}
+.s{transition:filter .6s,opacity .6s,background-color .4s}
+.s.fut{filter:blur(3.2px);opacity:.55;color:#6a5a7a;user-select:none}
+.s.cur{background:#fff0c4;box-shadow:0 0 0 4px #fff0c4}
+.vb.mark{background:var(--gold-soft);box-shadow:0 0 0 2px var(--gold);padding:0 2px;font-weight:700}
+.vb.gel{text-decoration:underline;text-decoration-color:var(--c);text-decoration-thickness:4px;text-underline-offset:5px}
+.vb.neu{background:#dcebd3;box-shadow:0 0 0 2px var(--ok);padding:0 2px}
+.gap{display:inline-block;min-width:4em;border-bottom:4px dotted var(--ink-soft);line-height:1.1;text-align:center;white-space:nowrap;background:#fff8e6}
+.gap.fill{border-bottom:4px solid var(--ok);background:#dcebd3;font-weight:700}
+.gin{font:inherit;font-weight:700;color:var(--ink);background:#fffaf0;border:0;border-bottom:3px solid var(--ink);padding:0 .15em;text-align:center;line-height:1.2;max-width:100%}
+.gin.bad{background:var(--bad)}.gin.ok{background:#dcebd3;border-bottom-color:var(--ok)}
+.legende{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:14px;font-family:var(--f-px);font-size:.7rem;color:var(--ink-soft)}
+.legende span{display:inline-flex;align-items:center;gap:5px}.legende i{display:block;width:12px;height:12px;background:var(--c);box-shadow:0 0 0 2px var(--ink)}
+
+.panel{display:flex;flex-direction:column;gap:12px;min-height:0}
+.auftrag{background:var(--paper);color:var(--ink);padding:12px 16px;box-shadow:var(--bx)}
+.auftrag .stamp{color:var(--ink-soft)}
+.auftrag p{margin:4px 0 0;font-family:var(--f-book);font-size:1.15rem;line-height:1.4}
+.auftrag .orig{font-size:1rem;color:var(--ink-soft)}
+.chiptense{display:inline-block;font-family:var(--f-px);font-size:.85rem;padding:3px 8px;box-shadow:0 0 0 2px var(--ink);color:var(--ink);vertical-align:1px}
+.inf{font-family:var(--f-px);font-weight:700;background:#fff;padding:1px 6px;box-shadow:0 0 0 2px var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tiles.t3{grid-template-columns:minmax(0,1fr)}
+.tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tile{border:0;background:#fffaf0;color:var(--ink);font-family:var(--f-book);font-size:1.15rem;padding:.6em .6em .6em 1.6em;min-height:3em;box-shadow:var(--bx),inset 0 -5px 0 0 #00000014;display:flex;align-items:center;justify-content:center;text-align:center;position:relative;transition:background-color .25s,opacity .25s;line-height:1.25}
+@media (hover:hover){.tile:hover:not(:disabled){background:var(--gold-soft)}}
+.tile .k{position:absolute;top:4px;left:6px;font-family:var(--f-px);font-size:.65rem;color:var(--ink-soft)}
+.tile .sw{position:absolute;left:8px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--c);box-shadow:0 0 0 2px var(--ink)}
+.tile.no{opacity:.45;text-decoration:line-through;text-decoration-thickness:2px}
+.tile.yes{background:var(--sage)}
+.tile.help{box-shadow:var(--bx),0 0 0 7px var(--gold)}
+.tile:disabled{cursor:default}
+.typerow{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.say{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--paper);color:var(--ink);padding:8px 10px;box-shadow:var(--bx);min-height:64px;margin-top:auto}
+.say .face{width:44px;height:44px;display:block}
+.say p{margin:0;font-family:var(--f-book);font-size:1.08rem;line-height:1.35}
+.say.good{background:#e3f0dc}.say.hint{background:#f8ead6}
+#nextb{visibility:hidden}#nextb.on{visibility:visible}
+
+/* Fenster / Heft */
+#ov{position:fixed;inset:0;background:#1b1630cc;display:flex;align-items:center;justify-content:center;z-index:50;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.card{background:var(--paper);color:var(--ink);max-width:780px;width:100%;max-height:100%;overflow:auto;padding:22px clamp(16px,4vw,34px);box-shadow:0 -4px 0 0 var(--ink),0 4px 0 0 var(--ink),-4px 0 0 0 var(--ink),4px 0 0 0 var(--ink)}
+.card:focus{outline:none}
+.card,.karte,.auftrag{color-scheme:light}
+.card h2{font-family:var(--f-book);font-size:1.7rem;margin:0 0 8px;text-wrap:balance}
+.card h3{font-family:var(--f-px);font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;margin:18px 0 6px}
+.card p,.card li{font-family:var(--f-book);font-size:1.08rem;line-height:1.5;max-width:68ch}
+.card p{margin:.4em 0}
+.card .acts{display:flex;flex-wrap:wrap;gap:14px;margin-top:18px;justify-content:flex-end}
+.heft{background-color:#fdfbf4;background-image:repeating-linear-gradient(transparent 0 31px,var(--line) 31px 32px);background-position:0 12px;position:relative;padding-left:clamp(34px,7vw,64px)}
+.heft::before{content:"";position:absolute;top:0;bottom:0;left:clamp(22px,5vw,46px);width:2px;background:var(--margin)}
+.heft h2{font-size:1.6rem;text-decoration:underline;text-decoration-color:var(--margin);text-decoration-thickness:3px;text-underline-offset:6px}
+.rule{background:#fff6dc;box-shadow:0 0 0 2px var(--ink);padding:10px 14px;margin:12px 0;font-family:var(--f-book);font-size:1.05rem;line-height:1.5}
+.rule>b:first-child{font-family:var(--f-px);font-size:.75rem;letter-spacing:.1em;text-transform:uppercase}
+.rule ol{margin:6px 0 0;padding-left:1.3em}.rule li{margin:2px 0}
+.rule em{font-style:italic;color:#4d3f58}
+.tblwrap{overflow-x:auto;margin:10px 0}
+table.cj{border-collapse:collapse;font-family:var(--f-book);font-size:1.05rem;background:#fffdf6;min-width:100%}
+table.cj th,table.cj td{border:2px solid var(--ink);padding:6px 10px;text-align:left;white-space:nowrap}
+table.cj th{font-family:var(--f-px);font-size:.8rem;background:var(--gold-soft)}
+table.cj td.p{font-family:var(--f-px);font-size:.85rem;color:var(--ink-soft)}
+table.cj i{display:inline-block;width:12px;height:12px;background:var(--c);box-shadow:0 0 0 2px var(--ink);margin-right:6px;vertical-align:-1px}
+.strahl{position:relative;height:74px;margin:16px 14px 8px}
+.strahl .ln{position:absolute;left:-10px;right:-10px;top:30px;height:3px;background:var(--ink)}
+.strahl .ln::after{content:"";position:absolute;right:-2px;top:-6px;border:7px solid transparent;border-left-color:var(--ink);border-right:0}
+.strahl .jetzt{position:absolute;left:58%;top:10px;bottom:6px;border-left:2px dashed var(--margin)}
+.strahl .stufe{position:absolute;top:0;font-family:var(--f-px);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft)}
+.strahl .b{position:absolute;top:31px;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:6px}
+.strahl .b i{display:block;width:16px;height:16px;background:var(--c);box-shadow:0 0 0 2px var(--ink)}
+.strahl .b span{font-family:var(--f-px);font-size:.66rem;white-space:nowrap;margin-top:22px;position:absolute;top:0}
+.copy{font-family:var(--f-px);font-size:.8rem;color:var(--ink-soft)}
+.album{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:16px;margin-top:10px}
+.slot{display:grid;gap:6px;justify-items:center;text-align:center;font-family:var(--f-px);font-size:.72rem;color:var(--ink-soft)}
+.slot .st{width:92px;height:92px;background:#fffaf0;box-shadow:0 0 0 3px var(--ink);display:grid;place-items:center}
+.slot.empty .st{background:repeating-linear-gradient(45deg,#efe2c8 0 6px,#f8efdd 6px 12px);box-shadow:0 0 0 3px #b9a88c}
+.slot canvas{width:72px;height:72px}
+.nb{display:grid;gap:8px}
+.nb button{display:flex;justify-content:space-between;gap:10px;align-items:center;background:#fffaf0;border:0;padding:12px 14px;font-family:var(--f-book);font-size:1.1rem;color:var(--ink);box-shadow:0 0 0 2px var(--ink);text-align:left}
+.nb button:hover{background:var(--gold-soft)}.nb small{font-family:var(--f-px);font-size:.72rem;color:var(--ink-soft)}
+.tset{display:grid;gap:18px}.tset fieldset{border:0;padding:0;margin:0;display:grid;gap:8px}
+.tset legend{font-family:var(--f-px);font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px}
+.opt{display:flex;gap:10px;align-items:flex-start;background:#fffaf0;padding:10px 12px;box-shadow:0 0 0 2px var(--ink);font-family:var(--f-book);font-size:1rem;line-height:1.35;cursor:pointer}
+.opt input{margin-top:4px;accent-color:#6d5a8a;width:18px;height:18px;flex:none}.opt small{display:block;color:var(--ink-soft)}
+.optrow{display:flex;flex-wrap:wrap;gap:8px}.optrow .opt{flex:1 1 170px}
+.siegelbox{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+
+@media (max-width:860px){
+  .faecher{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #s-play{height:auto;min-height:100vh;min-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
+  .play{grid-template-columns:minmax(0,1fr);gap:12px}
+  .karte{max-height:46vh;max-height:46dvh}
+  .karte.frei{max-height:none}
+  .say{margin-top:0}
+}
+@media (max-width:640px){
+  body{font-size:17px}
+  .menu{grid-template-columns:1fr}
+  .cover{padding:16px}
+  h1{font-size:2.4rem}
+  .tiles,.tiles.t6{grid-template-columns:minmax(0,1fr)}
+  .faecher{grid-template-columns:minmax(0,1fr)}
+  .tile{min-height:2.6em;font-size:1.1rem}
+  .karte{padding:12px 12px 16px 38px}.karte::before{left:24px}
+  .kopf canvas{width:36px;height:36px}.kopf h2{font-size:1.25rem}
+  .say .face{width:36px;height:36px}.say p{font-size:1rem}
+  #nextb .lbl{display:none}
+  .card{padding:18px 16px}.heft{padding-left:40px}.heft::before{left:26px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="s-title" class="screen">
+    <div class="cover">
+      <div class="frame"><canvas id="cv-title" class="pix" width="160" height="90" aria-label="Katze Komma sitzt im Sagenarchiv neben einem Karteikasten, durch das Dach tropft Wasser"></canvas></div>
+      <p class="eyebrow">Ein Archiv-Fall für Detektivkatze Komma</p>
+      <h1>Das Sagenarchiv</h1>
+      <p class="sub">Heute Nacht hat es durchs Archivdach getropft. Auf den alten Karteikarten sind die Verben verlaufen. Hilf Komma, jede Sage wieder lesbar zu machen – mit der richtigen Zeitform.</p>
+      <div class="menu">
+        <button class="btn big" id="b-archiv">Sagen lesen</button>
+        <button class="btn big sage" id="b-frei">Freies Spiel</button>
+        <button class="btn rose" id="b-heft">Kommas Notizbuch</button>
+        <button class="btn lilac" id="b-siegel">Siegelsammlung</button>
+      </div>
+      <p class="stufe-info" id="stufe-info"></p>
+    </div>
+    <div class="titlefoot">
+      <button class="hold" id="b-teach" title="Zwei Sekunden gedrückt halten" aria-label="Für Lehrkräfte: zwei Sekunden gedrückt halten"><span class="fill"></span><span class="lbl">Für Lehrkräfte</span></button>
+      <button class="btn small ghost" id="b-hilfe">? So geht’s</button>
+      <button class="btn small ghost" id="b-mus" aria-pressed="false">♪ Musik</button>
+      <button class="btn small ghost" data-fs>⛶ Vollbild</button>
+      <a class="linkbtn nur-allein" href="https://www.kommakatze.de/" target="_blank" rel="noopener">Zur Detektei</a>
+      <a class="linkbtn nur-allein" href="https://www.kommakatze.de/impressum.html" target="_blank" rel="noopener">Impressum</a>
+      <a class="linkbtn nur-allein" href="https://www.kommakatze.de/datenschutz.html" target="_blank" rel="noopener">Datenschutz</a>
+      <a class="linkbtn nur-allein" href="https://www.kommakatze.de/lizenzen.html" target="_blank" rel="noopener">Lizenzen</a>
+    </div>
+  </section>
+
+  <section id="s-archiv" class="screen" hidden>
+    <div class="bar"><button class="ico" data-home aria-label="Zum Titel">◀</button><div class="ttl">Das Sagenarchiv</div><button class="ico" data-fs aria-label="Vollbild">⛶</button></div>
+    <div class="archiv">
+      <h2>Drei Regale voller Sagen</h2>
+      <p class="lead" id="archiv-lead"></p>
+      <div id="regale"></div>
+    </div>
+  </section>
+
+  <section id="s-play" class="screen" hidden>
+    <div class="top">
+      <button class="ico" id="b-back" aria-label="Zurück zum Archiv">◀</button>
+      <div class="ttl" id="p-title"></div>
+      <button class="ico" data-fs aria-label="Vollbild">⛶</button>
+    </div>
+    <div class="play">
+      <article class="karte" id="karte" aria-label="Karteikarte"></article>
+      <div class="panel">
+        <div class="auftrag" id="auftrag" aria-live="polite"></div>
+        <div class="tiles" id="tiles"></div>
+        <div class="typerow" id="typerow" hidden><button class="btn" id="b-pruefen">Prüfen</button></div>
+        <div class="say" id="say" aria-live="polite"><svg class="face" viewBox="-1 -1 12 12" shape-rendering="crispEdges" aria-hidden="true"><rect x="-1" y="-1" width="12" height="12" fill="#FFF4DE"/><path fill="#E8A35C" d="M0 0h1v1h-1zM9 0h1v1h-1zM0 1h2v1h-2zM8 1h2v1h-2zM0 2h1v1h-1zM2 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM0 3h10v1h-10zM0 4h10v1h-10zM0 5h2v1h-2zM4 5h2v1h-2zM8 5h2v1h-2zM0 6h2v1h-2zM3 6h3v1h-3zM7 6h3v1h-3zM0 7h4v1h-4zM6 7h4v1h-4zM1 8h8v1h-8zM2 9h6v1h-6z"/><path fill="#C47A3A" d="M4 3h2v1h-2zM0 4h1v1h-1zM9 4h1v1h-1z"/><path fill="#F4A6B8" d="M1 2h1v1h-1zM8 2h1v1h-1zM4 7h2v1h-2z"/><path fill="#6CC07A" d="M2 5h2v1h-2zM6 5h2v1h-2zM2 6h1v1h-1zM6 6h1v1h-1z"/><path fill="#2A2138" d="M3 6h1v1h-1zM7 6h1v1h-1z"/></svg><p id="say-t"></p><button class="btn" id="nextb" aria-label="Weiter"><span class="lbl">Weiter </span>▶</button></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="ov" hidden><div class="card" id="ov-card" role="dialog" aria-modal="true" tabindex="-1"></div></div>
+
+<script>
+/* ===== Sagenarchiv: Daten und Konjugation =====
+   Satzschreibweise: {Infinitiv Person Zeitform [ns] [!]}  –  {} markiert, wo im Hauptsatz der zweite Teil
+   des Verbs steht (Partizip, Infinitiv oder abgetrennte Vorsilbe).
+   Person: 1s 2s 3s 1p 2p 3p
+   Zeitform: E = Erzählzeit (Präsens oder Präteritum, je nach Einstellung)
+             V = vorzeitig zur Erzählzeit (Perfekt bzw. Plusquamperfekt)
+             pr pt pf pq f1 f2 = feste Zeitform (Präsens, Präteritum, Perfekt, Plusquamperfekt, Futur I, Futur II)
+             pr.g = Präsens für gerade Geschehendes, pr.a = allgemein Gültiges, pr.z = Zukünftiges
+   ns = Nebensatz (Verb am Ende)   ! = Verb kann zur Aufgabe werden
+   Infinitiv@s / @h = Hilfsverb abweichend vom Wörterbuch (z. B. treiben@s „der Korb ist getrieben“) */
+
+/* Wörterbuch: Infinitiv (Vorsilbe+Verb) | Präteritum 3. Sg. | Partizip II | Hilfsverb h/s | Präsens du,er (oder alle sechs) | M = Modalverb (nie Aufgabe) */
+const LEX_TEXT = `
+sein|war|gewesen|s|bin,bist,ist,sind,seid,sind
+haben|hatte|gehabt|h|habe,hast,hat,haben,habt,haben
+werden|wurde|geworden|s|werde,wirst,wird,werden,werdet,werden
+wissen|wusste|gewusst|h|weiß,weißt,weiß,wissen,wisst,wissen
+können|konnte|gekonnt|h|kann,kannst,kann,können,könnt,können|M
+wollen|wollte|gewollt|h|will,willst,will,wollen,wollt,wollen|M
+sollen|sollte|gesollt|h|soll,sollst,soll,sollen,sollt,sollen|M
+müssen|musste|gemusst|h|muss,musst,muss,müssen,müsst,müssen|M
+dürfen|durfte|gedurft|h|darf,darfst,darf,dürfen,dürft,dürfen|M
+lassen|ließ|gelassen|h|lässt,lässt|M
+leben|lebte|gelebt|h
+halten|hielt|gehalten|h|hältst,hält
+versperren|versperrte|versperrt|h
+gehören|gehörte|gehört|h
+sagen|sagte|gesagt|h
+sammeln|sammelte|gesammelt|h
+zusammen+kleben|klebte|zusammengeklebt|h
+fliegen|flog|geflogen|s
+versprechen|versprach|versprochen|h|versprichst,verspricht
+gleiten|glitt|geglitten|s
+vergessen|vergaß|vergessen|h|vergisst,vergisst
+steigen|stieg|gestiegen|s
+schmelzen|schmolz|geschmolzen|h|schmilzt,schmilzt
+lösen|löste|gelöst|h
+stürzen|stürzte|gestürzt|s
+tragen|trug|getragen|h|trägst,trägt
+herrschen|herrschte|geherrscht|h
+lieben|liebte|geliebt|h
+bringen|brachte|gebracht|h
+verirren|verirrte|verirrt|h
+bewirten|bewirtete|bewirtet|h
+zurück+bringen|brachte|zurückgebracht|h
+helfen|half|geholfen|h|hilfst,hilft
+erfüllen|erfüllte|erfüllt|h
+berühren|berührte|berührt|h
+rufen|rief|gerufen|h
+verwandeln|verwandelte|verwandelt|h
+erstarren|erstarrte|erstarrt|s
+verhungern|verhungerte|verhungert|s
+jammern|jammerte|gejammert|h
+schicken|schickte|geschickt|h
+ab+waschen|wusch|abgewaschen|h|wäschst,wäscht
+führen|führte|geführt|h
+landen|landete|gelandet|s
+finden|fand|gefunden|h
+warten|wartete|gewartet|h
+herein+treiben|trieb|hereingetrieben|h|treibst,treibt
+treiben|trieb|getrieben|h
+verschließen|verschloss|verschlossen|h
+fressen|fraß|gefressen|h|frisst,frisst
+brummen|brummte|gebrummt|h
+geben|gab|gegeben|h|gibst,gibt
+heißen|hieß|geheißen|h
+fragen|fragte|gefragt|h
+antworten|antwortete|geantwortet|h
+ein+schlafen|schlief|eingeschlafen|s|schläfst,schläft
+schlafen|schlief|geschlafen|h|schläfst,schläft
+blenden|blendete|geblendet|h
+schreien|schrie|geschrien|h
+lachen|lachte|gelacht|h
+verstecken|versteckte|versteckt|h
+entkommen|entkam|entkommen|s
+weben|webte|gewebt|h
+prahlen|prahlte|geprahlt|h
+erscheinen|erschien|erschienen|s
+warnen|warnte|gewarnt|h
+bestrafen|bestrafte|bestraft|h
+heraus+fordern|forderte|herausgefordert|h
+zeigen|zeigte|gezeigt|h
+zerreißen|zerriss|zerrissen|h
+spinnen|spann|gesponnen|h
+singen|sang|gesungen|h
+zu+hören|hörte|zugehört|h
+sterben|starb|gestorben|s|stirbst,stirbt
+hinab+steigen|stieg|hinabgestiegen|s
+rühren|rührte|gerührt|h
+folgen|folgte|gefolgt|s
+an+kommen|kam|angekommen|s
+voraus+gehen|ging|vorausgegangen|s
+hören|hörte|gehört|h
+um+drehen|drehte|umgedreht|h
+verschwinden|verschwand|verschwunden|s
+aus+setzen|setzte|ausgesetzt|h
+säugen|säugte|gesäugt|h
+auf+nehmen|nahm|aufgenommen|h|nimmst,nimmt
+groß+ziehen|zog|großgezogen|h
+beschließen|beschloss|beschlossen|h
+stehen|stand|gestanden|h
+widersprechen|widersprach|widersprochen|h|widersprichst,widerspricht
+sehen|sah|gesehen|h|siehst,sieht
+zählen|zählte|gezählt|h
+gründen|gründete|gegründet|h
+auf+wachsen|wuchs|aufgewachsen|s|wächst,wächst
+zerschlagen|zerschlug|zerschlagen|h|zerschlägst,zerschlägt
+hausen|hauste|gehaust|h
+fürchten|fürchtete|gefürchtet|h
+besiegen|besiegte|besiegt|h
+töten|tötete|getötet|h
+baden|badete|gebadet|h
+fallen|fiel|gefallen|s|fällst,fällt
+bleiben|blieb|geblieben|s
+treffen|traf|getroffen|h|triffst,trifft
+beschuldigen|beschuldigte|beschuldigt|h
+beten|betete|gebetet|h
+nähern|näherte|genähert|h
+ziehen|zog|gezogen|h
+kämpfen|kämpfte|gekämpft|h
+heiraten|heiratete|geheiratet|h
+quälen|quälte|gequält|h
+stellen|stellte|gestellt|h
+kommen|kam|gekommen|s
+fort+bringen|brachte|fortgebracht|h
+zurück+bleiben|blieb|zurückgeblieben|s
+besitzen|besaß|besessen|h
+umgeben|umgab|umgeben|h|umgibst,umgibt
+verlieren|verlor|verloren|h
+drohen|drohte|gedroht|h
+zertrampeln|zertrampelte|zertrampelt|h
+ab+reißen|riss|abgerissen|h
+verfluchen|verfluchte|verflucht|h
+leuchten|leuchtete|geleuchtet|h
+schmieden|schmiedete|geschmiedet|h
+zerbrechen|zerbrach|zerbrochen|s|zerbrichst,zerbricht
+fangen|fing|gefangen|h|fängst,fängt
+ein+sperren|sperrte|eingesperrt|h
+arbeiten|arbeitete|gearbeitet|h
+befehlen|befahl|befohlen|h|befiehlst,befiehlt
+fliehen|floh|geflohen|s
+verlassen|verließ|verlassen|h|verlässt,verlässt
+flüstern|flüsterte|geflüstert|h
+erheben|erhob|erhoben|h
+davon+fliegen|flog|davongeflogen|s
+begegnen|begegnete|begegnet|s
+gelangen|gelangte|gelangt|s
+leiden|litt|gelitten|h
+lehren|lehrte|gelehrt|h
+fehlen|fehlte|gefehlt|h
+heilen|heilte|geheilt|h
+bauen|baute|gebaut|h
+schließen|schloss|geschlossen|h
+verdecken|verdeckte|verdeckt|h
+gehen|ging|gegangen|s
+erblicken|erblickte|erblickt|h
+auf+stampfen|stampfte|aufgestampft|h
+pfeifen|pfiff|gepfiffen|h
+wetten|wettete|gewettet|h
+voran+kommen|kam|vorangekommen|s
+beginnen|begann|begonnen|h
+toben|tobte|getobt|h
+versuchen|versuchte|versucht|h
+schaffen|schaffte|geschafft|h
+jagen|jagte|gejagt|h
+hetzen|hetzte|gehetzt|h
+hüten|hütete|gehütet|h
+beben|bebte|gebebt|h
+empor+wachsen|wuchs|emporgewachsen|s|wächst,wächst
+wachsen|wuchs|gewachsen|s|wächst,wächst
+ragen|ragte|geragt|h
+erzählen|erzählte|erzählt|h
+erwachen|erwachte|erwacht|s
+seufzen|seufzte|geseufzt|h
+reichen|reichte|gereicht|h
+vergehen|verging|vergangen|s
+verbreiten|verbreitete|verbreitet|h
+verlangen|verlangte|verlangt|h
+holen|holte|geholt|h
+klagen|klagte|geklagt|h
+reiten|ritt|geritten|s
+befreien|befreite|befreit|h
+schwören|schwor|geschworen|h
+stoßen|stieß|gestoßen|h|stößt,stößt
+feiern|feierte|gefeiert|h
+nach+spielen|spielte|nachgespielt|h
+`;
+
+/* Sagen: kreis gr = Griechenland und Rom, rit = Ritter und Helden, bay = Bayern */
+const SAGEN = [
+{ id:'ikarus', kreis:'gr', titel:'Dädalus und Ikarus', ort:'Kreta', sym:'fluegel', siegel:'Ikarus-Flügel', saetze:[
+ 'Auf der Insel Kreta {leben 3s E !} der geniale Baumeister Dädalus mit seinem Sohn Ikarus{}.',
+ 'Für König Minos {bauen 3s V !} Dädalus einst das berühmte Labyrinth{}.',
+ 'Nun {halten 3s E !} Minos die beiden dort gefangen{}, denn er {wollen 3s E} Dädalus nicht verlieren{}.',
+ '„Den Weg über das Meer {versperren 3s pr.g !} Minos{}, aber der Himmel {gehören 3s pr.a !} niemandem{}“, {sagen 3s E} Dädalus{}.',
+ 'Er {sammeln 3s E !} Vogelfedern{} und {zusammen+kleben 3s E} sie mit Wachs zu zwei großen Flügelpaaren{}.',
+ '„Morgen früh {fliegen 1p pr.z !} wir in die Freiheit{}“, {versprechen 3s E} er seinem Sohn{}.',
+ '„Du {fliegen 2s f1 !} immer in der Mitte{}: nicht zu tief über dem Wasser und nicht zu hoch zur Sonne.“',
+ 'Zuerst {gleiten 3p E !} Vater und Sohn ruhig über das Meer{}.',
+ 'Doch bald {vergessen 3s E !} Ikarus die Warnung seines Vaters{} und {steigen 3s E !} immer höher{}.',
+ 'Die heiße Sonne {schmelzen 3s E !} das Wachs{}, und die Federn {lösen 3p E} sich{}.',
+ 'Ikarus {stürzen 3s E !} ins Meer{}, das bis heute seinen Namen {tragen 3s pr.a ns !}.'
+]},
+{ id:'midas', kreis:'gr', titel:'König Midas', ort:'Phrygien', sym:'krone', siegel:'Goldene Krone', saetze:[
+ 'In Phrygien {herrschen 3s E} König Midas{}, der das Gold über alles {lieben 3s E ns !}.',
+ 'Eines Tages {bringen 3p E !} Bauern einen alten Mann zu ihm{}, der sich im Wald {verirren 3s V ns !}.',
+ 'Midas {bewirten 3s E !} den Alten freundlich{} und {zurück+bringen 3s E} ihn zu seinem Herrn, dem Gott Dionysos,{}.',
+ '„Du {helfen 2s pf !} meinem Freund{}“, {sagen 3s E} Dionysos{}.',
+ '„Dafür {erfüllen 1s f1 !} ich dir einen Wunsch{}.“',
+ '„Alles, was ich {berühren 1s pr.a ns}, {sollen 3s pr.g} zu Gold werden{}!“, {rufen 3s E !} Midas{}.',
+ 'Tatsächlich {verwandeln 3s E !} sich jeder Zweig in seiner Hand in Gold{}.',
+ 'Doch beim Essen {werden 3s E !} auch das Brot zu hartem Gold{}, und der Wein {erstarren 3s E !} in seinem Becher{}.',
+ '„Ich {verhungern 1s f1 !}{}!“, {jammern 3s E} der König{}.',
+ 'Dionysos {haben 3s E} Mitleid{} und {schicken 3s E !} ihn zum Fluss Paktolos{}.',
+ 'Dort {ab+waschen 3s E !} Midas den Fluch{}, und seitdem {führen 3s pr.a !} der Fluss goldenen Sand{}.'
+]},
+{ id:'polyphem', kreis:'gr', titel:'Odysseus und Polyphem', ort:'Insel der Zyklopen', sym:'auge', siegel:'Zyklopenauge', saetze:[
+ 'Auf der Heimfahrt von Troja {landen 3s E !} Odysseus mit zwölf Gefährten auf einer fremden Insel{}.',
+ 'In einer großen Höhle {finden 3p E !} sie Käse und Milch{} und {warten 3p E} auf den Besitzer{}.',
+ 'Am Abend {herein+treiben 3s E !} der einäugige Riese Polyphem seine Schafe{} und {verschließen 3s E !} den Eingang mit einem gewaltigen Felsen{}.',
+ '„Morgen {fressen 1s pr.z !} ich zwei von euch zum Frühstück{}“, {brummen 3s E} er{}.',
+ 'Odysseus {geben 3s E !} dem Riesen starken Wein{}.',
+ '„Wie {heißen 2s pr.g !} du{}?“, {fragen 3s E} Polyphem{}.',
+ '„Ich {heißen 1s pr.g} Niemand{}“, {antworten 3s E !} Odysseus listig{}.',
+ 'Sobald der Riese {ein+schlafen 3s E ns !}, {blenden 3p E !} die Männer ihn mit einem glühenden Pfahl{}.',
+ '„Niemand {blenden 3s pf !} mich{}!“, {schreien 3s E} Polyphem{}, doch die anderen Zyklopen {lachen 3p E} nur{}.',
+ 'Am nächsten Morgen {verstecken 3p E} sich die Griechen unter den Bäuchen der Schafe{} und {entkommen 3p E !} so aus der Höhle{}.'
+]},
+{ id:'arachne', kreis:'gr', titel:'Arachne', ort:'Lydien', sym:'spinne', siegel:'Silberspinne', saetze:[
+ 'In Lydien {leben 3s E !} das Mädchen Arachne{}, das wunderbar weben {können 3s E ns}.',
+ '„Ich {weben 1s pr.a !} besser als die Göttin Athene{}“, {prahlen 3s E} sie{}.',
+ 'Da {erscheinen 3s E !} Athene in der Gestalt einer alten Frau{} und {warnen 3s E} sie{}.',
+ '„Die Götter {bestrafen 3p f1 !} deinen Hochmut{}.“',
+ 'Doch Arachne {lachen 3s E} nur{} und {heraus+fordern 3s E !} die Göttin zu einem Wettkampf{}.',
+ 'Beide {weben 3p E !} prächtige Teppiche{}; Arachne {zeigen 3s E} darauf die Fehler der Götter{}.',
+ 'Ihr Teppich {sein 3s E !} ohne jeden Makel{}, und Athene {werden 3s E} zornig{}.',
+ 'Sie {zerreißen 3s E !} das Gewebe{} und {verwandeln 3s E !} Arachne in eine Spinne{}.',
+ 'Seitdem {spinnen 3p pr.a !} Arachnes Nachkommen, die Spinnen, ihre feinen Netze{}.'
+]},
+{ id:'orpheus', kreis:'gr', titel:'Orpheus und Eurydike', ort:'Thrakien und die Unterwelt', sym:'leier', siegel:'Goldene Leier', saetze:[
+ 'Orpheus {singen 3s E !} so schön{}, dass sogar die wilden Tiere still {zu+hören 3p E ns}.',
+ 'Doch seine Frau Eurydike {sterben 3s E !} kurz nach der Hochzeit an einem Schlangenbiss{}.',
+ 'Voller Trauer {hinab+steigen 3s E !} Orpheus in die Unterwelt{}.',
+ 'Mit seinem Lied {rühren 3s E !} er sogar Hades, den Herrscher der Toten{}.',
+ '„Eurydike {folgen 3s f1 !} dir hinauf ans Licht{}“, {sagen 3s E} Hades{}.',
+ '„Aber du {dürfen 2s pr.g} dich nicht nach ihr umdrehen{}, bevor ihr oben {an+kommen 2p pr.z ns !}.“',
+ 'Lange {voraus+gehen 3s E !} Orpheus schweigend{}.',
+ 'Kurz vor dem Ausgang {hören 3s E !} er keine Schritte mehr hinter sich{}.',
+ 'Da {um+drehen 3s E !} er sich{}, und Eurydike {verschwinden 3s E !} für immer in der Dunkelheit{}.'
+]},
+{ id:'romulus', kreis:'gr', titel:'Romulus und Remus', ort:'Rom', sym:'wolf', siegel:'Römische Wölfin', saetze:[
+ 'Ein grausamer König {aus+setzen 3s E !} die Zwillinge Romulus und Remus in einem Korb auf dem Tiber{}.',
+ 'Der Korb {treiben@s 3s E !} ans Ufer{}, wo eine Wölfin die Kinder {finden 3s E ns}.',
+ 'Die Wölfin {säugen 3s E !} die beiden Jungen mit ihrer Milch{}.',
+ 'Später {auf+nehmen 3s E} ein Hirte die Zwillinge bei sich{} und {groß+ziehen 3s E !} sie{}.',
+ 'Als die Brüder erwachsen {werden 3p V ns !}, {beschließen 3p E !} sie{}, eine eigene Stadt zu gründen.',
+ '„Ich {bauen 1s f1 !} die Stadt auf dem Palatin{}“, {sagen 3s E} Romulus{}.',
+ '„Nein, sie {stehen 3s f1 !} auf dem Aventin{}“, {widersprechen 3s E} Remus{}.',
+ 'Remus {sehen 3s E !} am Himmel sechs Geier{}, Romulus aber {zählen 3s E !} zwölf{}.',
+ 'So {gründen 3s E !} Romulus im Jahr 753 vor Christus die Stadt Rom{}.',
+ 'Bis heute {sein 3s pr.a !} die Wölfin mit den Zwillingen das Wahrzeichen der Stadt{}.'
+]},
+{ id:'siegfried', kreis:'rit', titel:'Siegfried und der Drache', ort:'Xanten am Rhein', sym:'schwert', siegel:'Drachenschwert', saetze:[
+ 'Der junge Siegfried {auf+wachsen 3s E !} in Xanten am Rhein{}.',
+ 'Er {sein 3s E} so stark{}, dass er beim Schmied Mime jeden Amboss {zerschlagen 3s E ns !}.',
+ 'Im Wald {hausen 3s E !} ein gefährlicher Drache{}, vor dem sich alle Menschen {fürchten 3p E ns !}.',
+ '„Ich {besiegen 1s f1 !} dieses Untier{}“, {rufen 3s E} Siegfried{}.',
+ 'Mit seinem Schwert {töten 3s E !} er den Drachen nach hartem Kampf{}.',
+ 'Nachdem er den Drachen {töten 3s V ns !}, {baden 3s E !} er in seinem Blut{}, denn wer darin {baden 3s pr.a ns}, {werden 3s pr.a} unverwundbar{}.',
+ 'Seine Haut {werden 3s E !} hart wie Horn{}.',
+ 'Doch ein Lindenblatt {fallen 3s E !} ihm zwischen die Schultern{}, während er {baden 3s E ns}.',
+ 'An dieser Stelle {bleiben 3s E !} Siegfried verwundbar{}.'
+]},
+{ id:'lohengrin', kreis:'rit', titel:'Lohengrin, der Schwanenritter', ort:'Brabant', sym:'schwan', siegel:'Weißer Schwan', saetze:[
+ 'Graf Telramund {beschuldigen 3s E !} die junge Herzogin Elsa von Brabant eines schweren Verbrechens{}.',
+ 'Niemand {wollen 3s E} für sie kämpfen{}, und Elsa {beten 3s E !} um Hilfe{}.',
+ 'Da {nähern 3s E} sich auf dem Fluss ein Boot{}, das ein weißer Schwan {ziehen 3s E ns !}.',
+ 'Ein Ritter in silberner Rüstung {steigen 3s E !} an Land{}.',
+ '„Ich {kämpfen 1s f1 !} für dich{}“, {sagen 3s E} der Fremde{}, „aber du {dürfen 2s pr.a} mich nie nach meinem Namen fragen{}.“',
+ 'Der Ritter {besiegen 3s E !} Telramund im Zweikampf{} und {heiraten 3s E !} Elsa{}.',
+ 'Doch die Neugier {quälen 3s E} Elsa{}, und eines Nachts {stellen 3s E !} sie die verbotene Frage{}.',
+ '„Ich {heißen 1s pr.g !} Lohengrin{} und {kommen 1s pr.g !} von der Gralsburg{}“, {antworten 3s E} der Ritter traurig{}.',
+ '„Nun {sehen 2s f1 !} du mich nie wieder{}.“',
+ 'Der Schwan {fort+bringen 3s E} ihn{}, und Elsa {zurück+bleiben 3s E !} allein{}.'
+]},
+{ id:'laurin', kreis:'rit', titel:'Zwergkönig Laurin', ort:'Südtirol', sym:'rose', siegel:'Rosengarten', saetze:[
+ 'Hoch in den Bergen {herrschen 3s E !} der Zwergkönig Laurin{}.',
+ 'Er {besitzen 3s E !} einen herrlichen Rosengarten{}, den statt einer Mauer nur ein seidener Faden {umgeben 3s E ns}.',
+ '„Wer meinen Faden {zerreißen 3s pr.a ns !}, {verlieren 3s pr.a !} Hand und Fuß{}“, {drohen 3s E} Laurin{}.',
+ 'Doch Dietrich von Bern und sein Gefährte Witege {zertrampeln 3p E !} die Rosen{}.',
+ 'Da {erscheinen 3s E} Laurin{}, und mit seiner Tarnkappe {werden 3s E !} er unsichtbar{}.',
+ 'Erst als Dietrich ihm den Zaubergürtel {ab+reißen 3s E ns !}, {verlieren 3s E !} der Zwerg seine Kraft{}.',
+ 'Laurin {verfluchen 3s E !} seinen Rosengarten{}: „Weder bei Tag noch bei Nacht {sehen 3s f1 !} jemand jemals wieder eine Rose{}!“',
+ 'Doch er {vergessen 3s V !} die Dämmerung{}.',
+ 'Deshalb {leuchten 3p pr.a !} die Felsen des Rosengartens bis heute am Abend rot{}.'
+]},
+{ id:'wieland', kreis:'rit', titel:'Wieland der Schmied', ort:'Nordland', sym:'hammer', siegel:'Schmiedehammer', saetze:[
+ 'Wieland {sein 3s E !} der geschickteste Schmied seiner Zeit{}.',
+ 'Er {schmieden 3s E !} Schwerter, die nie {zerbrechen 3p E ns}, und Ringe aus reinem Gold{}.',
+ 'Der habgierige König Nidung {fangen 3s E !} ihn{} und {ein+sperren 3s E} ihn auf einer Insel{}.',
+ '„Du {arbeiten 2s f1 !} von nun an nur noch für mich{}“, {befehlen 3s E} der König{}.',
+ 'Damit Wieland nicht {fliehen 3s E ns !}, {lassen 3s E} Nidung ihn an den Füßen verletzen{}.',
+ 'Heimlich {sammeln 3s E !} Wieland die Federn der Vögel{}, die über seine Insel {fliegen 3p E ns}.',
+ 'Daraus {bauen 3s E !} er sich ein Federkleid mit großen Flügeln{}.',
+ '„Bald {sein 1s pr.z !} ich frei{}“, {flüstern 3s E} er{}.',
+ '„Bevor der Winter {kommen 3s pr.z ns !}, {verlassen 1s f2 !} ich diese Insel{}.“',
+ 'Eines Morgens {erheben 3s E !} sich Wieland in die Luft{} und {davon+fliegen 3s E}{}.',
+ 'Seitdem {sehen 3s pf !} ihn niemand wieder{}.'
+]},
+{ id:'parzival', kreis:'rit', titel:'Parzival', ort:'Gralsburg', sym:'gral', siegel:'Heiliger Gral', saetze:[
+ 'Parzival {auf+wachsen 3s E !} bei seiner Mutter einsam im Wald{}.',
+ 'Seine Mutter {wollen 3s E} ihn vor dem Rittertum bewahren{}, denn sein Vater {sterben 3s V !} im Kampf{}.',
+ 'Eines Tages {begegnen 3s E !} der Junge drei Rittern in glänzenden Rüstungen{}.',
+ '„Ich {ziehen@s 1s f1 !} an den Hof von König Artus{}“, {beschließen 3s E} er{}.',
+ 'Nach vielen Abenteuern {gelangen 3s E !} er zu einer geheimnisvollen Burg{}.',
+ 'Dort {leiden 3s E !} der kranke Gralskönig Amfortas große Schmerzen{}.',
+ 'Parzival {sehen 3s E} sein Leid{}, doch er {stellen 3s E !} keine Frage{}, denn man {lehren 3s V !} ihn{}, höflich zu schweigen.',
+ 'Am nächsten Morgen {sein 3s E !} die Burg wie ausgestorben{}, und Parzival {müssen 3s E} weiterziehen{}.',
+ 'Erst Jahre später {finden 3s E} er den Weg zurück{} und {fragen 3s E !}{}: „Was {fehlen 3s pr.g !} dir{}?“',
+ 'Mit dieser Frage {heilen 3s E !} er Amfortas{} und {werden 3s E} selbst König der Gralsburg{}.'
+]},
+{ id:'teufelstritt', kreis:'bay', titel:'Der Teufelstritt', ort:'München, Frauenkirche', sym:'fuss', siegel:'Teufelstritt', saetze:[
+ 'Vor über 500 Jahren {bauen 3s E !} Meister Jörg von Halsbach in München die Frauenkirche{}.',
+ 'Der Teufel {wollen 3s E} den Bau verhindern{}, doch der Baumeister {schließen 3s E !} einen Handel mit ihm{}.',
+ '„Ich {helfen 1s f1 !} dir{}“, {versprechen 3s E} der Teufel{}, „aber deine Kirche {dürfen 3s pr.g} kein einziges Fenster haben{}.“',
+ 'Sobald die Kirche fertig {werden 3s V ns !}, {führen 3s E !} der Meister den Teufel in die Vorhalle{}.',
+ 'Von dieser Stelle aus {verdecken 3p E !} die mächtigen Säulen alle Fenster{}.',
+ '„Hier {sehen 2s pr.g !} du kein einziges Fenster{}“, {sagen 3s E} der Baumeister{}.',
+ 'Doch als der Teufel einen Schritt weiter {gehen 3s E ns !}, {erblicken 3s E !} er die vielen hohen Fenster{}.',
+ 'Voller Wut {auf+stampfen 3s E !} er so fest{}, dass sein Fußabdruck im Stein {zurück+bleiben 3s E ns}.',
+ 'Noch heute {sehen 3p pr.a !} Besucher den Teufelstritt in der Vorhalle der Frauenkirche{}.',
+ 'Und der Wind, der oft um die Türme {pfeifen 3s pr.a ns}, {sein 3s pr.a !} angeblich der wütende Teufel{}.'
+]},
+{ id:'bruecke', kreis:'bay', titel:'Die Steinerne Brücke', ort:'Regensburg', sym:'bruecke', siegel:'Steinerne Brücke', saetze:[
+ 'In Regensburg {bauen 3p E !} zwei Meister zur gleichen Zeit{}: der eine den Dom, der andere eine Brücke über die Donau.',
+ 'Die beiden {wetten 3p E !}{}, wer von ihnen zuerst fertig {werden 3s E ns}.',
+ 'Weil der Brückenbau nur langsam {voran+kommen 3s E ns !}, {rufen 3s E} der Brückenbaumeister den Teufel zu Hilfe{}.',
+ '„Schon morgen {beginnen 1p pr.z !} wir mit der Arbeit{}“, {sagen 3s E} der Teufel{}.',
+ '„Bis zum Sonntag {bauen 1s f2 !} ich deine Brücke fertig{}.“',
+ '„Doch die ersten drei, die über die Brücke {gehen 3p pr.z ns !}, {gehören 3p f1 !} mir{}.“',
+ 'Mit der Hilfe des Teufels {werden 3s E !} die Brücke schnell fertig{}.',
+ 'Doch der schlaue Baumeister {schicken 3s E !} zuerst einen Hahn, eine Henne und einen Hund über die Brücke{}.',
+ 'Der betrogene Teufel {toben 3s E} vor Wut{} und {versuchen 3s E !}{}, die Brücke zu zerstören.',
+ 'Er {schaffen 3s E !} es aber nur{}, ihr einen Buckel zu verpassen.',
+ 'Deshalb {haben 3s pr.a !} die Steinerne Brücke bis heute einen Buckel in der Mitte{}.'
+]},
+{ id:'watzmann', kreis:'bay', titel:'König Watzmann', ort:'Berchtesgadener Land', sym:'berg', siegel:'Watzmann', saetze:[
+ 'Vor langer Zeit {herrschen 3s E !} im Berchtesgadener Land der grausame König Watzmann{}.',
+ 'Am liebsten {jagen 3s E !} er mit seiner Frau, seinen Kindern und einer Meute wilder Hunde durch Felder und Wälder{}.',
+ 'Dabei {zertrampeln 3p E !} seine Pferde die Ernte der Bauern{}.',
+ 'Eines Tages {hetzen 3s E !} er seine Hunde auf eine Hirtenfamilie{}, die gerade ihre Herde {hüten 3s E ns}.',
+ 'Da {erheben 3s E !} eine alte Frau aus der Familie ihre Hände zum Himmel{}.',
+ '„Zu Stein {erstarren 2s f1 !} du{}, du und deine ganze Familie!“',
+ 'In diesem Augenblick {beben 3s E !} die Erde{}.',
+ 'Der König, seine Frau und seine Kinder {empor+wachsen 3p E !} zu riesigen Bergen{}.',
+ 'Noch heute {ragen 3s pr.a !} der Watzmann mit seiner Frau und seinen Kindern über dem Königssee in den Himmel{}.'
+]},
+{ id:'untersberg', kreis:'bay', titel:'Kaiser Karl im Untersberg', ort:'Untersberg bei Berchtesgaden', sym:'rabe', siegel:'Rabe vom Untersberg', saetze:[
+ 'Zwischen Salzburg und Berchtesgaden {erheben 3s pr.a !} sich der mächtige Untersberg{}.',
+ 'Tief in seinem Inneren {schlafen 3s pr.g !} Kaiser Karl mit seinen Rittern{}, so {erzählen 3s pr.a} man{}.',
+ 'Sein weißer Bart {wachsen 3s pr.g !} langsam um einen steinernen Tisch herum{}.',
+ 'Einmal {verirren 3s E !} sich ein Holzknecht in einer Höhle des Berges{}.',
+ 'Plötzlich {erwachen 3s E !} der Kaiser{} und {fragen 3s E} den Mann{}:',
+ '„{fliegen 3p pr.g !} die Raben noch um den Berg{}?“',
+ '„Ja, Herr“, {antworten 3s E !} der Holzknecht zitternd{}.',
+ '„Dann {müssen 1p pr.g} wir noch weiterschlafen{}“, {seufzen 3s E} der Kaiser{}, „doch eines Tages {erwachen 1p f1 !} wir{}.“',
+ '„Wenn mein Bart dreimal um den Tisch {reichen 3s f2 ns !}, {beginnen 3s pr.z !} die letzte große Schlacht{}.“',
+ 'Als der Holzknecht wieder nach Hause {kommen 3s E ns !}, {vergehen 3p V !} hundert Jahre{}.'
+]},
+{ id:'drache', kreis:'bay', titel:'Der Drache von Furth', ort:'Furth im Wald', sym:'drache', siegel:'Further Drache', saetze:[
+ 'Vor langer Zeit {hausen 3s E !} in den Wäldern bei Furth ein schrecklicher Drache{}.',
+ 'Er {fressen 3s E !} das Vieh der Bauern{} und {verbreiten 3s E} Angst und Schrecken{}.',
+ 'Schließlich {verlangen 3s E !} das Untier sogar die Tochter des Burgherrn{}.',
+ '„Morgen {holen 3s pr.z !} der Drache das Burgfräulein{}“, {klagen 3p E} die Leute{}.',
+ 'Da {reiten 3s E !} der tapfere Ritter Udo zur Höhle des Drachen{}.',
+ '„Ich {befreien 1s f1 !} das Land von diesem Ungeheuer{}“, {schwören 3s E} er{}.',
+ 'Nachdem er lange {kämpfen 3s V ns !}, {stoßen 3s E !} er dem Drachen seine Lanze ins Herz{}.',
+ 'Das ganze Land {feiern 3s E !} den Sieg{}, und Udo {heiraten 3s E} das Burgfräulein{}.',
+ 'Seit Jahrhunderten {nach+spielen 3p pr.a !} die Further diese Sage jedes Jahr im August{}.'
+]}
+];
+
+const KREISE = {
+  gr:  { name:'Griechenland und Rom', kurz:'Sagen der Antike' },
+  rit: { name:'Ritter und Helden', kurz:'Deutsche Helden- und Rittersagen' },
+  bay: { name:'Bayern', kurz:'Bayerische Heimatsagen' }
+};
+
+/* ---------- Konjugation ---------- */
+const PERS = ['1s','2s','3s','1p','2p','3p'];
+const PERS_NAME = { '1s':'1. Person Singular','2s':'2. Person Singular','3s':'3. Person Singular','1p':'1. Person Plural','2p':'2. Person Plural','3p':'3. Person Plural' };
+const PRON = { '1s':'ich','2s':'du','3s':'er/sie/es','1p':'wir','2p':'ihr','3p':'sie' };
+const T_ORDER = ['pq','pt','pf','pr','f1','f2'];
+const T_NAME = { pr:'Präsens', pt:'Präteritum', pf:'Perfekt', pq:'Plusquamperfekt', f1:'Futur I', f2:'Futur II' };
+const INSEP = /^(be|ge|er|ver|zer|ent|emp|miss|wider|um|hinter|über|unter)/;
+
+function parseLex(txt) {
+  const L = {};
+  txt.trim().split('\n').forEach(z => {
+    z = z.trim(); if (!z) return;
+    const [inf, prt, p2, aux, pr, fl] = z.split('|');
+    const sep = inf.includes('+') ? inf.split('+')[0] : '';
+    const verb = sep ? inf.split('+')[1] : inf;
+    const base = sep + verb;
+    L[base] = { inf: base, sep, verb, prt, p2, aux, pr: pr ? pr.split(',') : null, modal: fl === 'M' };
+  });
+  return L;
+}
+const LEX = parseLex(LEX_TEXT);
+
+function praesens(e) {
+  if (e.pr && e.pr.length === 6) return e.pr.slice();
+  const inf = e.verb; let f;
+  if (/eln$/.test(inf) || /ern$/.test(inf)) {
+    const st = inf.slice(0, -1);
+    f = [/eln$/.test(inf) ? st.slice(0, -2) + 'le' : st + 'e', st + 'st', st + 't', inf, st + 't', inf];
+  } else {
+    const st = inf.slice(0, -2);
+    const needE = /[dt]$/.test(st) || /[^aeiouäöülrhmn][mn]$/.test(st);
+    const sib = /(s|ß|z|x)$/.test(st);
+    const s2 = needE ? st + 'est' : sib ? st + 't' : st + 'st';
+    const s3 = needE ? st + 'et' : st + 't';
+    f = [st + 'e', s2, s3, inf, s3, inf];
+  }
+  if (e.pr && e.pr.length === 2) { f[1] = e.pr[0]; f[2] = e.pr[1]; }
+  return f;
+}
+function praeteritum(e) {
+  const p = e.prt;
+  if (/e$/.test(p)) return [p, p + 'st', p, p + 'n', p + 't', p + 'n'];
+  const dt = /[dt]$/.test(p), sib = /(s|ß|z|x)$/.test(p);
+  return [p, p + (dt || sib ? 'est' : 'st'), p, p + 'en', p + (dt ? 'et' : 't'), p + 'en'];
+}
+const istStark = e => !/(te|de)$/.test(e.prt) && !e.modal && !['sein','haben','werden'].includes(e.inf);
+
+/* liefert {fin, inf, sep}: fin = Personalform, inf = zweiter Teil (Vorsilbe, Partizip, Infinitiv), sep = inf ist nur eine Vorsilbe */
+function conj(lem, p, t, auxOver) {
+  const e = LEX[lem]; if (!e) throw new Error('Unbekanntes Verb: ' + lem);
+  const i = PERS.indexOf(p); if (i < 0) throw new Error('Unbekannte Person: ' + p);
+  const aux = auxOver || e.aux;
+  const H = LEX[aux === 's' ? 'sein' : 'haben'], W = LEX.werden;
+  switch (t) {
+    case 'pr': return { fin: praesens(e)[i], inf: e.sep, sep: !!e.sep };
+    case 'pt': return { fin: praeteritum(e)[i], inf: e.sep, sep: !!e.sep };
+    case 'pf': return { fin: praesens(H)[i], inf: e.p2, sep: false };
+    case 'pq': return { fin: praeteritum(H)[i], inf: e.p2, sep: false };
+    case 'f1': return { fin: praesens(W)[i], inf: e.inf, sep: false };
+    case 'f2': return { fin: praesens(W)[i], inf: e.p2 + ' ' + (aux === 's' ? 'sein' : 'haben'), sep: false };
+  }
+  throw new Error('Unbekannte Zeitform: ' + t);
+}
+/* falsche, aber typische Formen für Ablenker: schwach gebildete starke Verben */
+function schwachFalsch(lem, p, t) {
+  const e = LEX[lem]; if (!istStark(e)) return null;
+  const st = e.verb.replace(/e?n$/, '');
+  const i = PERS.indexOf(p);
+  if (t === 'pt') {
+    const w = { prt: st + 'te' };
+    return { fin: praeteritum(w)[i], inf: e.sep, sep: !!e.sep };
+  }
+  if (t === 'pf' || t === 'pq' || t === 'f2') {
+    const p2 = e.sep + (INSEP.test(e.verb) ? '' : 'ge') + st + 't';
+    const c = conj(lem, p, t);
+    return { fin: c.fin, inf: c.inf.replace(e.p2, p2), sep: false };
+  }
+  return null;
+}
+/* Form als Text: Hauptsatz (getrennt) oder Nebensatz (Verb am Ende) */
+const formV2 = c => c.inf ? c.fin + ' … ' + c.inf : c.fin;
+const formNS = c => !c.inf ? c.fin : c.sep ? c.inf + c.fin : c.inf + ' ' + c.fin;
+
+/* ---------- Sätze lesen ---------- */
+function parseSatz(s) {
+  const segs = [], items = []; let last = null, i = 0, m;
+  const re = /\{([^}]*)\}/g;
+  while ((m = re.exec(s))) {
+    if (m.index > i) segs.push({ t: 'txt', v: s.slice(i, m.index) });
+    const body = m[1].trim();
+    if (!body) {
+      if (!last) throw new Error('Leere Klammer ohne Verb: ' + s);
+      if (last.restSlot) throw new Error('Zwei Leerstellen für ein Verb: ' + s);
+      last.restSlot = true;
+      segs.push({ t: 'rest', item: last });
+    } else {
+      const tk = body.split(/\s+/);
+      let [lem, p, tn, ...fl] = tk; let aux = null, fn = null;
+      if (lem.includes('@')) [lem, aux] = lem.split('@');
+      lem = lem.replace('+', '');
+      if (tn.includes('.')) [tn, fn] = tn.split('.');
+      if (!LEX[lem]) throw new Error('Nicht im Wörterbuch: ' + lem + ' in ' + s);
+      const it = { lem, aux, p, tn, fn, ns: fl.includes('ns'), cand: fl.includes('!'), idx: items.length, restSlot: false };
+      items.push(it); segs.push({ t: 'fin', item: it });
+      if (!it.ns) last = it;
+    }
+    i = re.lastIndex;
+  }
+  if (i < s.length) segs.push({ t: 'txt', v: s.slice(i) });
+  items.forEach(it => { if (!it.ns && !it.restSlot) throw new Error('Fehlende Leerstelle {} für ' + it.lem + ' in: ' + s); });
+  return { segs, items };
+}
+SAGEN.forEach(sg => { sg.parsed = sg.saetze.map(parseSatz); });
+
+/* Zeitform eines Verbs bei gewählter Erzählzeit (erz = 'pr' oder 'pt') */
+function zeitVon(it, erz) {
+  if (it.tn === 'E') return erz;
+  if (it.tn === 'V') return erz === 'pr' ? 'pf' : 'pq';
+  return it.tn;
+}
+/* Verwendung des Präsens: g = gerade Geschehendes, a = allgemein Gültiges, z = Zukünftiges */
+function funktionVon(it, erz) {
+  if (zeitVon(it, erz) !== 'pr') return null;
+  return it.fn || 'g';
+}
+
+/* Satz in Teile zerlegen: [{t:'txt', v}, {t:'vb', item, part:'f'|'r'|'ns', v}]
+   over: {idx, zeit} = dieses Verb in anderer Zeitform */
+function baueSatz(parsed, erz, over) {
+  const out = []; let txt = '';
+  const formen = parsed.items.map(it => {
+    const t = over && over.idx === it.idx ? over.zeit : zeitVon(it, erz);
+    return conj(it.lem, it.p, t, it.aux);
+  });
+  const gross = () => /(^|„)\s*$/.test(txt);
+  const cap = (v, g) => g ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+  parsed.segs.forEach(sg => {
+    if (sg.t === 'txt') { out.push({ t: 'txt', v: sg.v }); txt += sg.v; return; }
+    const c = formen[sg.item.idx];
+    if (sg.t === 'fin') {
+      const v = cap(sg.item.ns ? formNS(c) : c.fin, gross());
+      out.push({ t: 'vb', item: sg.item, part: sg.item.ns ? 'ns' : 'f', v }); txt += v;
+    } else if (c.inf) {
+      out.push({ t: 'txt', v: ' ' }); out.push({ t: 'vb', item: sg.item, part: 'r', v: c.inf }); txt += ' ' + c.inf;
+    }
+  });
+  return { teile: out, formen, text: txt };
+}
+
+
+/* ---------- Aufgaben ---------- */
+const POOL = { 1:['pr','f1'], 2:['pr','pt','pf','f1'], 3:['pq','pt','pf','pr','f1','f2'] };
+/* Umformen nur dort, wo sich die Bedeutung nicht verschiebt */
+function umZiel(it, t, erz) {
+  const f = funktionVon(it, erz);
+  if (t === 'pt') return 'pf';
+  if (t === 'pf') return 'pt';
+  if (t === 'pr' && f === 'z') return 'f1';
+  if (t === 'pr' && it.tn === 'E') return 'pt';
+  return null;
+}
+/* alle möglichen Aufgaben in einem Satz; typen = {zeit, person, form, um} */
+function moeglicheAufgaben(parsed, erz, stufe, typen) {
+  const pool = POOL[stufe], out = [];
+  parsed.items.forEach(it => {
+    if (!it.cand) return;
+    const t = zeitVon(it, erz); if (!pool.includes(t)) return;
+    const modal = LEX[it.lem].modal;
+    if (typen.zeit) out.push({ item: it, typ: 'zeit', zeit: t });
+    if (typen.person) out.push({ item: it, typ: 'person', zeit: t });
+    if (typen.form && !modal) out.push({ item: it, typ: 'form', zeit: t, ziel: t });
+    const z = umZiel(it, t, erz);
+    if (typen.um && !modal && z && pool.includes(z)) out.push({ item: it, typ: 'um', zeit: t, ziel: z });
+  });
+  return out;
+}
+
+</script>
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const mische=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+const T_FARBE={pq:'var(--t-pq)',pt:'var(--t-pt)',pf:'var(--t-pf)',pr:'var(--t-pr)',f1:'var(--t-f1)',f2:'var(--t-f2)'};
+const K_FARBE={gr:'#4f7fb8',rit:'#8c5aa8',bay:'#4f9c6f'};
+const STUFE_NAME={1:'Stufe 1: Präsens und Futur I',2:'Stufe 2: Präsens, Präteritum, Perfekt, Futur I',3:'Stufe 3: alle sechs Zeitformen'};
+
+/* ---------- Spielstand: nur mit Einwilligung (KommaSpeicher, siehe Kopf der Datei) ---------- */
+const KEY='sagenarchiv-v1';
+const DEF={stufe:1,erz:'auto',typ:{zeit:true,person:true,form:true,um:true},eingabe:'kacheln',kreise:{gr:true,rit:true,bay:true},heft:true,klang:true};
+const neuerStand=()=>({fertig:{},heft:{},ende:false,set:JSON.parse(JSON.stringify(DEF))});
+let S=neuerStand();
+if(KommaSpeicher.darf())try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d){S=Object.assign(neuerStand(),d);S.set=Object.assign(JSON.parse(JSON.stringify(DEF)),d.set||{});S.set.typ=Object.assign({},DEF.typ,(d.set||{}).typ||{});S.set.kreise=Object.assign({},DEF.kreise,(d.set||{}).kreise||{});}}catch(e){}
+const save=()=>{if(!KommaSpeicher.darf())return;try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}};
+KommaSpeicher.frage('Das Sagenarchiv',()=>save(),'welche Sagen schon gelöst sind (Siegel, Fortschritt und Einstellungen)');
+const erzVon=()=>S.set.erz==='auto'?(S.set.stufe===1?'pr':'pt'):S.set.erz;
+
+/* ---------- Klang: kurze Töne über Web Audio, Musik startet aus ---------- */
+let AC=null;
+function ac(){try{if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();}catch(e){AC=null;}return AC;}
+function ton(f,d,typ,vol,wann){const a=ac();if(!a)return;const t=a.currentTime+(wann||0);const o=a.createOscillator(),g=a.createGain();o.type=typ||'square';o.frequency.value=f;g.gain.setValueAtTime(vol||.05,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d+.02);}
+const sfx={
+  ok(){if(S.set.klang){ton(660,.08,'square',.05);ton(990,.14,'square',.05,.08);}},
+  no(){if(S.set.klang)ton(200,.2,'square',.05);},
+  blatt(){if(S.set.klang){ton(520,.05,'triangle',.06);ton(700,.06,'triangle',.05,.05);}},
+  siegel(){if(S.set.klang)[523,659,784,1047].forEach((f,i)=>ton(f,.16,'square',.045,i*.1));}
+};
+const midi=n=>440*Math.pow(2,(n-69)/12);
+let musik=null;
+const MELODIE=[62,65,67,69,72,69,67,65,62,64,65,67,69,67,65,64,62,65,69,72,74,72,69,67,65,67,69,65,62,64,62,0];
+function musikUm(an){
+  if(musik){clearInterval(musik);musik=null;}
+  $('b-mus').setAttribute('aria-pressed',String(an));
+  if(!an)return;
+  let i=0;
+  musik=setInterval(()=>{const n=MELODIE[i%MELODIE.length];if(n)ton(midi(n),.3,'triangle',.03);if(i%4===0)ton(midi((i%16<8?50:45)),.6,'triangle',.025);i++;},340);
+}
+$('b-mus').onclick=()=>musikUm(!musik);
+
+/* ---------- Vollbild (in der Detektei sperrt die Spiel-Ebene das; dann verschwinden die Knöpfe) ---------- */
+const fsOk=!!(document.fullscreenEnabled&&document.documentElement.requestFullscreen);
+document.querySelectorAll('[data-fs]').forEach(b=>{if(!fsOk){b.hidden=true;return;}b.onclick=()=>{try{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(()=>{});}catch(e){}};});
+
+/* ---------- Pixelbilder ---------- */
+function rects(ctx,d,farbe,ox,oy,s){ctx.fillStyle=farbe;const re=/M(-?\d+) (-?\d+)h(\d+)v(\d+)/g;let m;while((m=re.exec(d)))ctx.fillRect(ox+(+m[1])*s,oy+(+m[2])*s,(+m[3])*s,(+m[4])*s);}
+const KOMMA=[['#E8A35C','M0 0h1v1h-1zM9 0h1v1h-1zM0 1h2v1h-2zM8 1h2v1h-2zM0 2h1v1h-1zM2 2h1v1h-1zM7 2h1v1h-1zM9 2h1v1h-1zM0 3h10v1h-10zM0 4h10v1h-10zM0 5h2v1h-2zM4 5h2v1h-2zM8 5h2v1h-2zM0 6h2v1h-2zM3 6h3v1h-3zM7 6h3v1h-3zM0 7h4v1h-4zM6 7h4v1h-4zM1 8h8v1h-8zM2 9h6v1h-6z'],['#C47A3A','M4 3h2v1h-2zM0 4h1v1h-1zM9 4h1v1h-1z'],['#F4A6B8','M1 2h1v1h-1zM8 2h1v1h-1zM4 7h2v1h-2z'],['#6CC07A','M2 5h2v1h-2zM6 5h2v1h-2zM2 6h1v1h-1zM6 6h1v1h-1z'],['#2A2138','M3 6h1v1h-1zM7 6h1v1h-1z']];
+function zeichneKomma(ctx,x,y){
+  /* Körper und Schwanz unter dem Kopf */
+  ctx.fillStyle='#E8A35C';ctx.fillRect(x+1,y+9,8,6);ctx.fillRect(x+2,y+15,6,1);
+  ctx.fillStyle='#F7D2A6';ctx.fillRect(x+3,y+10,4,4);
+  ctx.fillStyle='#C47A3A';ctx.fillRect(x+2,y+15,2,1);ctx.fillRect(x+6,y+15,2,1);
+  ctx.fillStyle='#E8A35C';ctx.fillRect(x+9,y+13,2,2);ctx.fillRect(x+11,y+11,1,3);ctx.fillRect(x+11,y+10,2,1);
+  ctx.fillStyle='#C47A3A';ctx.fillRect(x+12,y+9,1,1);
+  KOMMA.forEach(([f,d])=>rects(ctx,d,f,x,y,1));
+}
+/* einfacher Zufall mit Startwert, damit die Bücher immer gleich aussehen */
+function seeded(n){return()=>{n=(n*9301+49297)%233280;return n/233280;};}
+let tropfen=0;
+function zeichneTitel(){
+  const c=$('cv-title'),x=c.getContext('2d');const R=seeded(7);
+  x.fillStyle='#3a3260';x.fillRect(0,0,160,90);
+  x.fillStyle='#43396c';for(let i=0;i<160;i+=8)x.fillRect(i,0,1,70);
+  /* Regale links und rechts */
+  const buecher=['#e8a5b5','#a9cbec','#b7d9a8','#f6dc93','#c4b0e0','#f6c79a','#9fd6cc','#e08585'];
+  [[4,8],[4,30],[4,52],[112,8],[112,30],[112,52]].forEach(([rx,ry])=>{
+    x.fillStyle='#8A5A3C';x.fillRect(rx,ry+18,44,3);
+    let bx=rx+1;while(bx<rx+42){const w=2+Math.floor(R()*3),h=10+Math.floor(R()*7);x.fillStyle=buecher[Math.floor(R()*buecher.length)];x.fillRect(bx,ry+18-h,w,h);x.fillStyle='#00000033';x.fillRect(bx+w-1,ry+18-h,1,h);bx+=w+(R()<.15?2:0);}
+  });
+  /* Fenster mit Mond */
+  x.fillStyle='#F2E3C8';x.fillRect(62,6,36,30);x.fillStyle='#1f1a38';x.fillRect(64,8,32,26);
+  x.fillStyle='#F7E08A';[[68,12],[90,11],[76,22],[86,28],[71,29]].forEach(([a,b])=>x.fillRect(a,b,1,1));
+  x.fillStyle='#F6EBC8';x.fillRect(82,14,5,5);x.fillRect(81,15,7,3);x.fillStyle='#1f1a38';x.fillRect(84,14,3,3);
+  x.fillStyle='#F2E3C8';x.fillRect(79,8,2,26);x.fillRect(64,20,32,2);
+  /* Boden und Tisch */
+  x.fillStyle='#2b2546';x.fillRect(0,73,160,17);
+  x.fillStyle='#A87452';x.fillRect(40,62,80,5);x.fillStyle='#8A5A3C';x.fillRect(40,67,80,2);x.fillRect(44,69,4,21);x.fillRect(112,69,4,21);
+  /* Karteikasten mit Karten */
+  x.fillStyle='#6B4A33';x.fillRect(84,52,28,10);x.fillStyle='#8A5A3C';x.fillRect(85,53,26,8);
+  x.fillStyle='#fdfbf4';for(let i=0;i<5;i++)x.fillRect(87+i*5,47+(i%2),4,6);
+  x.fillStyle='#e08585';x.fillRect(87,49,4,1);x.fillStyle='#a9cbec';x.fillRect(97,49,4,1);
+  /* Kerze */
+  x.fillStyle='#fdfbf4';x.fillRect(118,52,3,10);x.fillStyle='#F7E08A';x.fillRect(119,49,1,3);x.fillStyle='#f6c79a';x.fillRect(119,50,1,1);
+  /* Komma auf dem Tisch */
+  zeichneKomma(x,58,46);
+  /* Tropfen von der Decke und Pfütze */
+  x.fillStyle='#a9cbec';x.fillRect(137,tropfen,1,2);x.fillStyle='#7fb2da';x.fillRect(130,80,16,2);x.fillRect(133,79,10,1);
+}
+let tropfUhr=null;
+function tropfAn(){
+  if(tropfUhr||window.matchMedia('(prefers-reduced-motion: reduce)').matches){zeichneTitel();return;}
+  tropfUhr=setInterval(()=>{tropfen=(tropfen+3)%80;zeichneTitel();},120);
+}
+function tropfAus(){clearInterval(tropfUhr);tropfUhr=null;}
+
+/* Siegel: Wachsscheibe in der Farbe des Sagenkreises mit Symbol (9 × 9) */
+const SYM={
+ fluegel:['........#','......###','.....####','...######','..#####..','.####....','####.....','##.......','#........'],
+ krone:['.........','#...#...#','##.###.##','#########','#########','#.#.#.#.#','#########','.........','.........'],
+ auge:['.........','..#####..','.#.....#.','#..###..#','#..#.#..#','#..###..#','.#.....#.','..#####..','.........'],
+ spinne:['#...#...#','.#..#..#.','..#.#.#..','...###...','#########','...###...','..#.#.#..','.#.....#.','#.......#'],
+ leier:['.#.....#.','#.#...#.#','#..###..#','#.#.#.#.#','#.#.#.#.#','.##.#.##.','..#####..','...###...','.........'],
+ wolf:['#.......#','##.....##','#.#####.#','#.......#','#.#...#.#','#.......#','.#..#..#.','..#...#..','...###...'],
+ schwert:['........#','.......#.','......#..','.....#...','#...#....','.#.#.....','..#......','.#.#.....','#...#....'],
+ schwan:['..##.....','.#.#.....','...#.....','...#.....','...#..###','..#######','.########','..######.','.........'],
+ rose:['...###...','..#.#.#..','.#.###.#.','.#..#..#.','..#####..','....#....','.##.#....','..###....','....#....'],
+ hammer:['#######..','#######..','#######..','...#.....','...#.....','...#.....','...#.....','...#.....','..###....'],
+ gral:['#.......#','#########','.#######.','..#####..','...###...','....#....','....#....','..#####..','.........'],
+ fuss:['.#.#.#...','.........','..####...','.######..','.######..','..#####..','..####...','..####...','...##....'],
+ bruecke:['.........','..#####..','.#######.','#########','##.#.#.##','#...#...#','#...#...#','.........','#########'],
+ berg:['.........','....#....','...###...','..#####..','.###.###.','####.####','#########','#########','.........'],
+ rabe:['.........','..##.....','.####....','#######..','.#######.','..######.','...####.#','....##...','...#.#...'],
+ drache:['..#...#..','..##.##..','.#######.','##.###.##','#########','.#######.','.#.#.#.#.','..#####..','.........']
+};
+function zeichneSiegel(cv,sage,leer){
+  const x=cv.getContext('2d');cv.width=15;cv.height=15;x.clearRect(0,0,15,15);
+  const f=leer?'#cfc3ad':K_FARBE[sage.kreis];
+  x.fillStyle=f;x.fillRect(3,0,9,15);x.fillRect(0,3,15,9);x.fillRect(1,1,13,13);
+  x.fillStyle='#00000030';x.fillRect(1,13,13,1);x.fillRect(3,14,9,1);x.fillRect(13,3,1,9);
+  x.fillStyle=leer?'#e8dfcd':'#fdf1d8';
+  SYM[sage.sym].forEach((z,r)=>{for(let c=0;c<9;c++)if(z[c]==='#')x.fillRect(3+c,3+r,1,1);});
+}
+
+/* ---------- Bildschirme ---------- */
+function zeige(id){['s-title','s-archiv','s-play'].forEach(s=>$(s).hidden=s!==id);if(id==='s-title')tropfAn();else tropfAus();window.scrollTo(0,0);}
+document.querySelectorAll('[data-home]').forEach(b=>b.onclick=()=>{sfx.blatt();zeigeTitel();});
+function zeigeTitel(){$('stufe-info').textContent=STUFE_NAME[S.set.stufe]+' · erzählt im '+T_NAME[erzVon()];zeige('s-title');}
+
+/* Archiv */
+function aktiveSagen(){return SAGEN.filter(s=>S.set.kreise[s.kreis]);}
+function zeigeArchiv(){
+  const n=SAGEN.filter(s=>S.fertig[s.id]).length;
+  $('archiv-lead').textContent=`Wähle eine Karteikarte. ${n} von ${SAGEN.length} Sagen sind wieder lesbar. ${STUFE_NAME[S.set.stufe]}.`;
+  const box=$('regale');box.innerHTML='';
+  Object.keys(KREISE).forEach(k=>{
+    if(!S.set.kreise[k])return;
+    const sec=document.createElement('section');sec.className='regal';sec.style.setProperty('--k',K_FARBE[k]);
+    sec.innerHTML=`<h3><i></i>${esc(KREISE[k].name)} <small>${esc(KREISE[k].kurz)}</small></h3><ul class="faecher"></ul>`;
+    SAGEN.filter(s=>s.kreis===k).forEach(sg=>{
+      const li=document.createElement('li');const b=document.createElement('button');b.className='sage-btn';
+      const f=S.fertig[sg.id];
+      b.innerHTML=`<canvas class="pix" aria-hidden="true"></canvas><span><b>${esc(sg.titel)}</b><small>${esc(sg.ort)}${f?' · <span class="ok">lesbar ✓</span>':''}</small></span>`;
+      b.setAttribute('aria-label',sg.titel+(f?', schon gelöst':''));
+      zeichneSiegel(b.querySelector('canvas'),sg,!f);
+      b.onclick=()=>{sfx.blatt();starteSage(sg);};
+      li.appendChild(b);sec.querySelector('ul').appendChild(li);
+    });
+    box.appendChild(sec);
+  });
+  zeige('s-archiv');
+}
+
+/* ---------- Spiel ---------- */
+let P=null;        /* laufende Runde */
+const verlauf=[];  /* zuletzt gewählte Aufgabentypen, für Abwechslung */
+
+function katVon(it,t){return t==='f1'?3:funktionVon(it,P.erz)==='z'?2:1;}
+function gewicht(a){
+  let w=1;
+  if(S.set.stufe===1&&a.typ==='zeit')w*=katVon(a.item,a.zeit)===1?.6:4;
+  if(['pq','pf','f1','f2'].includes(a.zeit))w*=2.2;
+  if(a.zeit==='pr'&&a.item.fn&&a.item.fn!=='g')w*=1.8;
+  if(a.typ==='um')w*=1.2;
+  if(verlauf.slice(-2).includes(a.typ))w*=.35;
+  return w;
+}
+function waehle(opts){
+  let sum=opts.reduce((s,a)=>s+gewicht(a),0),r=Math.random()*sum;
+  for(const a of opts){r-=gewicht(a);if(r<=0)return a;}return opts[opts.length-1];
+}
+function typen(){const t=S.set.typ;return (t.zeit||t.person||t.form||t.um)?t:{zeit:true};}
+
+function starteSage(sg){
+  P={modus:'sage',sage:sg,erz:erzVon(),i:-1,erst:0,n:0,geloest:{},aufgabe:null};
+  zeige('s-play');naechsterSatz();
+}
+function starteFrei(){
+  const erz=erzVon(),liste=[];
+  aktiveSagen().forEach(sg=>sg.parsed.forEach((p,j)=>{if(moeglicheAufgaben(p,erz,S.set.stufe,typen()).length)liste.push([sg,j]);}));
+  if(!liste.length){hinweis('Für diese Einstellungen gibt es keine Aufgaben. Bitte im Lehrkräfte-Menü mehr Sagenkreise oder Aufgabenarten wählen.');return;}
+  P={modus:'frei',runde:mische(liste).slice(0,10),erz,i:-1,erst:0,n:0,geloest:{},aufgabe:null};
+  zeige('s-play');naechsterSatz();
+}
+
+function naechsterSatz(){
+  P.aufgabe=null;
+  if(P.modus==='frei'){
+    P.i++;
+    if(P.i>=P.runde.length){freiEnde();return;}
+    const [sg,j]=P.runde[P.i];P.sage=sg;P.j=j;
+    P.aufgabe=waehle(moeglicheAufgaben(sg.parsed[j],P.erz,S.set.stufe,typen()));
+  }else{
+    const sg=P.sage;
+    while(++P.i<sg.parsed.length){
+      const opts=moeglicheAufgaben(sg.parsed[P.i],P.erz,S.set.stufe,typen());
+      if(opts.length){P.aufgabe=waehle(opts);break;}
+    }
+    P.j=P.i;
+    if(!P.aufgabe){sageEnde();return;}
+  }
+  verlauf.push(P.aufgabe.typ);if(verlauf.length>6)verlauf.shift();
+  P.n++;P.fehler=0;P.fertig=false;
+  baueAufgabe();
+}
+function gesamt(){
+  if(P.modus==='frei')return P.runde.length;
+  return P.sage.parsed.filter(p=>moeglicheAufgaben(p,P.erz,S.set.stufe,typen()).length).length;
+}
+
+/* Satz als HTML; art: 'alt' (gelöst), 'cur' (aktuell), 'fut' (noch verlaufen) */
+function satzHTML(j,art){
+  const p=P.sage.parsed[j],a=P.aufgabe;
+  const istCur=art==='cur';
+  let over=null;
+  if(istCur&&a&&(a.typ==='form'||a.typ==='um'))over={idx:a.item.idx,zeit:P.fertig?a.ziel:a.ziel};
+  const b=baueSatz(p,P.erz,over);
+  const gel=P.geloest[P.sage.id+'/'+j];
+  let html='';
+  b.teile.forEach(t=>{
+    if(t.t==='txt'){html+=esc(t.v);return;}
+    const istItem=istCur&&a&&t.item.idx===a.item.idx;
+    if(istItem&&(a.typ==='form'||a.typ==='um')){
+      if(P.fertig){html+=`<span class="vb neu">${esc(t.v)}</span>`;return;}
+      if(S.set.eingabe==='tippen'){
+        const n=Math.max(4,t.v.length+1);
+        html+=`<input class="gin" data-part="${t.part}" size="${n}" style="width:${n*0.62+0.6}em" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${t.part==='r'?'zweiter Teil des Verbs':'Verbform'}">`;
+      }else html+=`<span class="gap" style="min-width:${Math.max(3,t.v.length)*0.62+0.8}em">&nbsp;</span>`;
+      return;
+    }
+    if(istItem){html+=P.fertig?`<span class="vb gel" style="--c:${T_FARBE[a.zeit]}">${esc(t.v)}</span>`:`<span class="vb mark">${esc(t.v)}</span>`;return;}
+    if(gel!=null&&t.item.idx===gel.idx&&!istCur){html+=`<span class="vb gel" style="--c:${T_FARBE[gel.zeit]}">${esc(t.v)}</span>`;return;}
+    html+=esc(t.v);
+  });
+  return `<span class="s ${art}" ${art==='fut'?'aria-hidden="true"':''} data-j="${j}">${html}</span> `;
+}
+function zeichneKarte(){
+  const sg=P.sage,k=$('karte');k.classList.toggle('frei',P.modus==='frei');
+  let html=`<div class="kopf"><canvas class="pix" id="kopf-siegel" aria-hidden="true"></canvas><div><span class="stamp">Karteikarte · ${esc(KREISE[sg.kreis].name)} · ${esc(sg.ort)}</span><h2>${esc(sg.titel)}</h2></div></div><p class="text">`;
+  if(P.modus==='frei')html+=satzHTML(P.j,'cur');
+  else sg.parsed.forEach((_,j)=>{html+=satzHTML(j,j<P.i?'alt':j===P.i?'cur':'fut');});
+  html+='</p>';
+  const benutzt=[...new Set(Object.values(P.geloest).map(g=>g.zeit))];
+  if(benutzt.length&&P.modus==='sage')html+=`<div class="legende" aria-label="Farben der Zeitformen">${T_ORDER.filter(t=>benutzt.includes(t)).map(t=>`<span><i style="--c:${T_FARBE[t]}"></i>${T_NAME[t]}</span>`).join('')}</div>`;
+  k.innerHTML=html;
+  zeichneSiegel($('kopf-siegel'),sg,!S.fertig[sg.id]);
+  const cur=k.querySelector('.s.cur');
+  if(cur){const ziel=cur.offsetTop-k.clientHeight*0.3;k.scrollTo({top:Math.max(0,ziel),behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}
+  k.querySelectorAll('.gin').forEach(inp=>inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();pruefeTippen();}}));
+}
+
+/* ---------- Aufgaben bauen ---------- */
+const KAT_TEXT={1:'Präsens: gerade Geschehendes oder allgemein Gültiges',2:'Präsens mit Bezug auf die Zukunft',3:'Futur I'};
+const MERK={
+  pr:'Präsens: Verbstamm + Personalendung, z. B. er flieg-t, du sieh-st.',
+  pt:'Präteritum: schwache Verben bekommen -te (er baute), starke Verben ändern den Stammvokal (er flog).',
+  pf:'Perfekt: haben oder sein im Präsens + Partizip II (er hat gebaut, er ist geflogen).',
+  pq:'Plusquamperfekt: hatte oder war + Partizip II. Es zeigt, was noch früher geschah (er hatte gebaut, er war geflogen).',
+  f1:'Futur I: werden im Präsens + Infinitiv (er wird fliegen).',
+  f2:'Futur II: werden + Partizip II + haben oder sein. Etwas ist in der Zukunft schon abgeschlossen (er wird gebaut haben).'
+};
+const KAT_MERK={
+  1:'Das Verb steht im Präsens und erzählt, was gerade geschieht oder was immer gilt.',
+  2:'Präsens mit einer Zeitangabe wie morgen, bald oder bevor … zeigt etwas Zukünftiges.',
+  3:'Futur I erkennst du an werden + Infinitiv.'
+};
+function verbText(it,zeit){const c=conj(it.lem,it.p,zeit,it.aux);return it.ns?formNS(c):formV2(c);}
+
+function baueAufgabe(){
+  const a=P.aufgabe,it=a.item;
+  $('p-title').innerHTML=`${esc(P.sage.titel)}<small>${P.n}/${gesamt()}</small>`;
+  zeichneKarte();
+  const T=$('tiles');T.innerHTML='';T.className='tiles';$('typerow').hidden=true;
+  $('nextb').classList.remove('on');
+  const inf=LEX[it.lem].inf;
+  let auf='',opts=[];
+  if(a.typ==='zeit'){
+    if(S.set.stufe===1){
+      auf=`<span class="stamp">Zeitform bestimmen</span><p>In welcher Zeitform steht das markierte Verb – und wozu wird sie hier verwendet?</p>`;
+      opts=[1,2,3].map(k=>({txt:KAT_TEXT[k],ok:k===katVon(it,a.zeit),farbe:T_FARBE[k===3?'f1':'pr'],kat:k}));
+      T.classList.add('t3');
+    }else{
+      auf=`<span class="stamp">Zeitform bestimmen</span><p>In welcher Zeitform steht das markierte Verb?</p>`;
+      opts=POOL[S.set.stufe].map(t=>({txt:T_NAME[t],ok:t===a.zeit,farbe:T_FARBE[t],zeit:t}));
+      if(opts.length===6)T.classList.add('t6');
+    }
+    sag(rnd(['Schau dir das markierte Verb genau an.','Welche Zeitform versteckt sich hier?','Achte auf alle Teile des Verbs.']));
+  }else if(a.typ==='person'){
+    auf=`<span class="stamp">Personalform bestimmen</span><p>Bestimme Person, Numerus und Zeitform des markierten Verbs.</p>`;
+    opts=personOptionen(it,a.zeit);T.classList.add('t3');
+    sag('Wer handelt? Und wann? Das verrät dir die Personalform.');
+  }else{
+    const zielChip=`<span class="chiptense" style="background:${T_FARBE[a.ziel]}">${T_NAME[a.ziel]}</span>`;
+    if(a.typ==='form'){
+      auf=`<span class="stamp">Verbform einsetzen</span><p>Setze <span class="inf">${esc(inf)}</span> im ${zielChip} ein.</p>`;
+      sag('Hier ist die Tinte verlaufen. Welche Form gehört in die Lücke?');
+    }else{
+      auf=`<span class="stamp">Umformen</span><p>Setze <span class="inf">${esc(verbText(it,a.zeit))}</span> ins ${zielChip}.</p><p class="orig">Auf der Karte steht es im ${T_NAME[a.zeit]}.</p>`;
+      sag(a.ziel==='pf'?'So würde man die Sage mündlich erzählen.':a.ziel==='pt'?'So steht es in einem Sagenbuch.':'Was wird geschehen?');
+    }
+    if(S.set.eingabe==='tippen'){$('typerow').hidden=false;setTimeout(()=>{const f=$('karte').querySelector('.gin');if(f)f.focus({preventScroll:true});},60);}
+    else{opts=formOptionen(it,a.ziel);T.classList.add('t3');}
+  }
+  $('auftrag').innerHTML=auf;
+  P.opts=opts;
+  opts.forEach((o,i)=>{
+    const b=document.createElement('button');b.className='tile';
+    b.innerHTML=`<span class="k">${i+1}</span>${o.farbe?`<span class="sw" style="--c:${o.farbe}"></span>`:''}${esc(o.txt)}`;
+    b.onclick=()=>waehleKachel(b,o);
+    T.appendChild(b);
+  });
+}
+
+function personOptionen(it,t){
+  const pool=POOL[S.set.stufe];
+  const rein={txt:PERS_NAME[it.p]+' '+T_NAME[t],ok:true};
+  const num={'1s':'1p','2s':'2p','3s':'3p','1p':'1s','2p':'2s','3p':'3s'}[it.p];
+  const andere=PERS.filter(p=>p!==it.p&&p!==num&&p[1]===it.p[1]);
+  const kand=[
+    {txt:PERS_NAME[num]+' '+T_NAME[t],ok:false,art:'numerus'},
+    {txt:PERS_NAME[rnd(andere)]+' '+T_NAME[t],ok:false,art:'person'},
+    {txt:PERS_NAME[it.p]+' '+T_NAME[rnd(pool.filter(z=>z!==t))],ok:false,art:'zeit'}
+  ];
+  return mische([rein,...mische(kand).slice(0,2)]);
+}
+/* drei Formen zur Wahl: richtig + zwei typische Fehler */
+function formVarianten(it,ziel){
+  const pool=POOL[S.set.stufe],e=LEX[it.lem],aux=it.aux||e.aux,v=[];
+  if(['pf','pq','f2'].includes(ziel))v.push({c:conj(it.lem,it.p,ziel,aux==='s'?'h':'s'),art:'aux'});
+  const sw=schwachFalsch(it.lem,it.p,ziel);if(sw)v.push({c:sw,art:'schwach'});
+  if(ziel==='pr'&&e.pr&&e.pr.length===2&&(it.p==='2s'||it.p==='3s')){const rg=praesens(Object.assign({},e,{pr:null}))[PERS.indexOf(it.p)];v.push({c:{fin:rg,inf:e.sep,sep:!!e.sep},art:'umlaut'});}
+  const nb={pr:['pt','f1','pf'],pt:['pf','pr','pq'],pf:['pt','pq','pr'],pq:['pf','pt'],f1:['pr','f2'],f2:['f1','pf']}[ziel].filter(z=>pool.includes(z));
+  nb.slice(0,2).forEach(z=>v.push({c:conj(it.lem,it.p,z,it.aux),art:'zeit',zeit:z}));
+  const num={'1s':'1p','2s':'2p','3s':'3p','1p':'1s','2p':'2s','3p':'3s'}[it.p];
+  [num,...PERS.filter(p=>p!==it.p&&p!==num)].forEach(p=>v.push({c:conj(it.lem,p,ziel,it.aux),art:'person'}));
+  return v;
+}
+function darstellung(it,c,gross){let s=it.ns?formNS(c):formV2(c);return gross?s.charAt(0).toUpperCase()+s.slice(1):s;}
+function istGross(it){const b=baueSatz(P.sage.parsed[P.j],P.erz,{idx:it.idx,zeit:P.aufgabe.ziel});const t=b.teile.find(x=>x.t==='vb'&&x.item.idx===it.idx);return t&&/^[A-ZÄÖÜ]/.test(t.v);}
+function formOptionen(it,ziel){
+  const gross=istGross(it);
+  const richtig=darstellung(it,conj(it.lem,it.p,ziel,it.aux),gross);
+  const gesehen=new Set([richtig]),falsch=[];
+  /* zuerst Hilfsverb und schwach/stark, dann Zeitform, zuletzt Person */
+  const v=formVarianten(it,ziel);
+  const vorn=mische(v.filter(x=>x.art==='aux'||x.art==='schwach'||x.art==='umlaut')),mitte=mische(v.filter(x=>x.art==='zeit')),hinten=v.filter(x=>x.art==='person');
+  [...vorn.slice(0,1),...mitte.slice(0,1),...vorn.slice(1),...mitte.slice(1),...hinten].forEach(x=>{
+    const s=darstellung(it,x.c,gross);if(falsch.length<2&&!gesehen.has(s)){gesehen.add(s);falsch.push({txt:s,ok:false,art:x.art,zeit:x.zeit});}
+  });
+  return mische([{txt:richtig,ok:true},...falsch]);
+}
+
+/* ---------- Antworten ---------- */
+function sag(t,art){const s=$('say');s.classList.remove('good','hint');if(art)s.classList.add(art);$('say-t').innerHTML=t;}
+function hinweisFuer(o){
+  const a=P.aufgabe,it=a.item,e=LEX[it.lem];
+  if(a.typ==='zeit')return S.set.stufe===1?KAT_MERK[katVon(it,a.zeit)]:MERK[a.zeit];
+  if(a.typ==='person'){
+    if(o&&o.art==='numerus')return 'Schau aufs Subjekt: Handelt eine Person oder handeln mehrere?';
+    if(o&&o.art==='person')return 'Wer spricht, wer wird angesprochen, über wen wird erzählt? ich/wir = 1. Person, du/ihr = 2. Person, er/sie/es/sie = 3. Person.';
+    return MERK[a.zeit];
+  }
+  if(o&&o.art==='aux')return (it.aux||e.aux)==='s'?`<b>${esc(e.inf)}</b> drückt eine Bewegung oder Veränderung aus. Solche Verben bilden das Perfekt mit <b>sein</b>.`:`<b>${esc(e.inf)}</b> bildet das Perfekt mit <b>haben</b>.`;
+  if(o&&o.art==='schwach')return `<b>${esc(e.inf)}</b> ist ein starkes Verb: Der Stammvokal ändert sich (${esc(e.prt)}, ${esc(e.p2)}).`;
+  if(o&&o.art==='umlaut')return `Bei manchen starken Verben ändert sich im Präsens bei du und er/sie/es der Stammvokal: ${esc(e.inf)} – ${esc(praesens(e)[2])}.`;
+  if(o&&o.art==='person')return 'Die Zeitform stimmt, aber passt die Form zum Subjekt? Schau, wer handelt.';
+  if(o&&o.art==='zeit')return `Das ist ${T_NAME[o.zeit]}. Gesucht ist ${T_NAME[a.ziel]}. `+MERK[a.ziel];
+  return MERK[a.ziel];
+}
+function waehleKachel(b,o){
+  if(P.fertig||b.disabled)return;
+  if(o.ok){
+    b.classList.add('yes');[...$('tiles').children].forEach(x=>x.disabled=true);
+    richtig();
+  }else{
+    sfx.no();b.classList.add('no');b.disabled=true;P.fehler++;
+    sag(hinweisFuer(o),'hint');
+    if(P.fehler>=2){const r=[...$('tiles').children].find((x,i)=>P.opts[i].ok);if(r)r.classList.add('help');}
+  }
+}
+const norm=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
+function pruefeTippen(){
+  if(P.fertig||!P.aufgabe||!(P.aufgabe.typ==='form'||P.aufgabe.typ==='um'))return;
+  const a=P.aufgabe,it=a.item;
+  const felder=[...$('karte').querySelectorAll('.gin')];
+  const soll=baueSatz(P.sage.parsed[P.j],P.erz,{idx:it.idx,zeit:a.ziel}).teile.filter(t=>t.t==='vb'&&t.item.idx===it.idx);
+  if(felder.some(f=>!f.value.trim())){sag('Fülle alle Lücken aus.','hint');const f=felder.find(f=>!f.value.trim());if(f)f.focus();return;}
+  let alleOk=true;
+  felder.forEach((f,i)=>{const ok=soll[i]&&norm(f.value)===norm(soll[i].v);f.classList.toggle('ok',ok);f.classList.toggle('bad',!ok);if(!ok)alleOk=false;});
+  if(alleOk){felder.forEach(f=>f.disabled=true);richtig();return;}
+  sfx.no();P.fehler++;
+  /* Fehler erkennen: Eingabe mit typischen falschen Formen vergleichen */
+  const eingabe=norm(felder.map(f=>f.value).join(' '));
+  const gross=istGross(it);
+  const treffer=formVarianten(it,a.ziel).find(x=>{const s=darstellung(it,x.c,gross).replace(' … ',' ');return norm(s)===eingabe;});
+  if(P.fehler>=3){
+    const loes=darstellung(it,conj(it.lem,it.p,a.ziel,it.aux),gross);
+    sag(`Richtig wäre: <b>${esc(loes)}</b>. ${MERK[a.ziel]}`,'hint');
+    P.erstVerloren=true;felder.forEach(f=>f.disabled=true);P.fertig=true;
+    merkeGeloest();$('nextb').classList.add('on');$('nextb').focus();return;
+  }
+  sag(hinweisFuer(treffer||null),'hint');
+  const f=felder.find(f=>f.classList.contains('bad'));if(f){f.focus();f.select();}
+}
+$('b-pruefen').onclick=pruefeTippen;
+
+function merkeGeloest(){
+  const a=P.aufgabe;
+  P.geloest[P.sage.id+'/'+P.j]={idx:a.item.idx,zeit:a.zeit};
+}
+function richtig(){
+  const a=P.aufgabe;
+  sfx.ok();P.fertig=true;
+  if(P.fehler===0)P.erst++;
+  merkeGeloest();
+  zeichneKarte();
+  const lob=rnd(['Genau!','Richtig!','Sehr gut!','Stimmt!','Prima!']);
+  let t=lob+' ';
+  if(a.typ==='zeit'&&S.set.stufe===1)t+=KAT_MERK[katVon(a.item,a.zeit)];
+  else if(a.typ==='zeit')t+=`Das ist ${T_NAME[a.zeit]}.`;
+  else if(a.typ==='person')t+=`${esc(verbText(a.item,a.zeit))}: ${PERS_NAME[a.item.p]} ${T_NAME[a.zeit]}.`;
+  else if(a.typ==='um')t+=`Im Original steht <b>${esc(verbText(a.item,a.zeit))}</b> (${T_NAME[a.zeit]}).`;
+  else t+='Die Tinte ist wieder lesbar.';
+  sag(t,'good');
+  $('nextb').classList.add('on');$('nextb').focus({preventScroll:true});
+}
+$('nextb').onclick=()=>{if(!P||!P.fertig)return;sfx.blatt();naechsterSatz();};
+$('b-back').onclick=()=>{sfx.blatt();if(P&&P.modus==='frei')zeigeTitel();else zeigeArchiv();};
+
+/* Tastatur: Ziffern wählen Kärtchen, Enter geht weiter */
+document.addEventListener('keydown',e=>{
+  if($('s-play').hidden||!$('ov').hidden)return;
+  if(e.target&&e.target.tagName==='INPUT')return;
+  if(e.key==='Enter'&&P&&P.fertig&&document.activeElement!==$('nextb')){e.preventDefault();$('nextb').click();return;}
+  const n=parseInt(e.key,10);
+  if(n>=1&&n<=9){const b=$('tiles').children[n-1];if(b&&!b.disabled)b.click();}
+});
+
+/* ---------- Ende einer Sage / Runde ---------- */
+function sageEnde(){
+  const sg=P.sage,neu=!S.fertig[sg.id],n=P.n;
+  S.fertig[sg.id]={stufe:S.set.stufe,erst:Math.max(P.erst,(S.fertig[sg.id]||{}).erst||0),n};
+  save();
+  P.i=sg.parsed.length;P.aufgabe=null;zeichneKarte();
+  sfx.siegel();
+  overlay((card,next)=>{
+    card.innerHTML=`<h2>Die Sage ist wieder lesbar!</h2><div class="siegelbox"><div class="slot"><div class="st"><canvas class="pix" id="sgc"></canvas></div><span>${esc(sg.siegel)}${neu?' · neu':''}</span></div><div><p>„${esc(sg.titel)}“ steht wieder sauber auf der Karteikarte.</p><p>${P.erst} von ${n} Aufgaben hast du auf Anhieb gelöst.</p></div></div><div class="acts"><button class="btn" id="ex">${S.set.heft?'Zum Hefteintrag':'Zurück ins Archiv'}</button></div>`;
+    zeichneSiegel($('sgc'),sg,false);
+    $('ex').onclick=()=>next(()=>{
+      if(S.set.heft)heftNachSage();
+      else nachSage();
+    });
+  },true);
+}
+function nachSage(){
+  if(!S.ende&&SAGEN.every(s=>S.fertig[s.id])){S.ende=true;save();ende();return;}
+  zeigeArchiv();
+}
+function heftNachSage(){
+  const pool=POOL[S.set.stufe];
+  let t=pool.find(z=>!S.heft[z]);
+  if(!t)t=S.set.stufe===1?rnd(pool):'ueber';
+  S.heft[t]=true;save();
+  zeigeHeft(t,()=>nachSage());
+}
+function freiEnde(){
+  sfx.siegel();
+  overlay((card,next)=>{
+    card.innerHTML=`<h2>Runde geschafft!</h2><p>Du hast ${P.erst} von ${P.runde.length} Karteikarten auf Anhieb richtig gelöst.</p><div class="acts"><button class="btn sage" id="fw">Noch eine Runde</button><button class="btn" id="fx">Zum Titel</button></div>`;
+    $('fw').onclick=()=>next(starteFrei);$('fx').onclick=()=>next(zeigeTitel);
+  },true);
+}
+function ende(){
+  overlay((card,next)=>{
+    card.innerHTML=`<h2>Das Archiv ist gerettet</h2><p>Alle ${SAGEN.length} Karteikarten sind wieder lesbar. Komma rollt sich auf dem Karteikasten zusammen und schnurrt.</p><p>Morgen kommt der Dachdecker. Bis dahin hält Komma Wache – und wer mag, liest die Sagen noch einmal in einer anderen Stufe.</p><div class="acts"><button class="btn" id="ex">Zur Siegelsammlung</button></div>`;
+    $('ex').onclick=()=>next(siegelsammlung);
+  });
+}
+
+/* ---------- Fenster ---------- */
+let ovZu=null;
+function overlay(fn,festhalten){
+  const ov=$('ov'),card=$('ov-card');const vorher=document.activeElement;
+  card.className='card';card.dataset.esc=festhalten?'nein':'';ov.hidden=false;
+  const next=(dann)=>{ov.hidden=true;ovZu=null;if(dann)dann();else if(vorher&&document.contains(vorher))try{vorher.focus();}catch(e){}};
+  ovZu=()=>next();
+  fn(card,next);card.scrollTop=0;card.focus();
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('ov').hidden&&ovZu&&$('ov-card').dataset.esc!=='nein')ovZu();});
+function hinweis(t){overlay((card,next)=>{card.innerHTML=`<p>${esc(t)}</p><div class="acts"><button class="btn" id="hx">OK</button></div>`;$('hx').onclick=()=>next();});}
+
+/* ---------- Hefteinträge ---------- */
+const BSP={pr:['fliegen','sehen'],pt:['bauen','fliegen'],pf:['bauen','fliegen'],pq:['bauen','fliegen'],f1:['bauen','fliegen'],f2:['bauen','fliegen']};
+const HEFT={
+ pr:{wann:'Das Präsens wird verwendet,<ol><li>wenn etwas in der <b>Gegenwart</b> geschieht: <em>„Wie heißt du?“, fragt Polyphem.</em></li><li>wenn eine Aussage <b>immer gilt</b>: <em>Seitdem spinnen Spinnen ihre feinen Netze.</em></li><li>um etwas <b>Zukünftiges</b> auszudrücken, meist mit einer Zeitangabe: <em><u>Morgen früh</u> fliegen wir in die Freiheit.</em></li></ol>',bild:'Verbstamm + Personalendung (-e, -st, -t, -en, -t, -en). Manche Verben ändern bei du und er/sie/es den Stammvokal: ich sehe – du siehst – er sieht.',sig:'heute, jetzt, gerade, immer, bis heute; für die Zukunft: morgen, bald, gleich'},
+ f1:{wann:'Das Futur I drückt ein <b>zukünftiges Geschehen</b> aus: <em>„Ich werde dieses Untier besiegen“, ruft Siegfried.</em>',bild:'Personalform von <b>werden</b> im Präsens + <b>Infinitiv</b> des Verbs: er wird fliegen.',sig:'morgen, bald, eines Tages, nie wieder'},
+ pt:{wann:'Das Präteritum ist die Zeitform des <b>schriftlichen Erzählens</b>. Sagen und Märchen stehen meist im Präteritum: <em>Ikarus stürzte ins Meer.</em>',bild:'<b>Schwache Verben:</b> Verbstamm + -te + Endung (er baute).<br><b>Starke Verben:</b> Der Stammvokal ändert sich (fliegen – er flog, finden – er fand).',sig:'einst, damals, vor langer Zeit, eines Tages'},
+ pf:{wann:'Das Perfekt verwendet man beim <b>mündlichen Erzählen</b> von Vergangenem: <em>„Niemand hat mich geblendet!“, schreit Polyphem.</em><br>Wird eine Sage im Präsens erzählt, zeigt das Perfekt, was <b>vorher</b> geschehen ist.',bild:'Personalform von <b>haben</b> oder <b>sein</b> im Präsens + <b>Partizip II</b>. Verben der Bewegung und Veränderung (fliegen, sterben, werden) bilden das Perfekt mit sein.',sig:'schon, gerade eben, seitdem'},
+ pq:{wann:'Das Plusquamperfekt zeigt, was <b>vor</b> einem Geschehen im Präteritum passiert ist: <em><u>Nachdem</u> er lange gekämpft hatte, stieß er dem Drachen die Lanze ins Herz.</em>',bild:'Personalform von <b>haben</b> oder <b>sein</b> im Präteritum (hatte, war) + <b>Partizip II</b>.',sig:'nachdem, zuvor, vorher, schon'},
+ f2:{wann:'Das Futur II zeigt, dass etwas in der Zukunft <b>schon abgeschlossen</b> sein wird: <em>„Bis zum Sonntag werde ich deine Brücke fertig gebaut haben.“</em>',bild:'Personalform von <b>werden</b> + <b>Partizip II</b> + <b>haben</b> oder <b>sein</b>.',sig:'bis morgen, bis dahin, wenn … , bald'}
+};
+function strahl(on){
+  const POS={pq:7,pt:24,pf:40,pr:58,f1:76,f2:93};
+  return `<div class="strahl" aria-hidden="true"><div class="ln"></div><div class="jetzt"></div><span class="stufe" style="left:0">Vergangenheit</span><span class="stufe" style="left:50%">Gegenwart</span><span class="stufe" style="right:0">Zukunft</span>${T_ORDER.map(t=>`<div class="b" style="left:${POS[t]}%;--c:${T_FARBE[t]};opacity:${on==='alle'||on===t?1:.35}"><i></i><span>${T_NAME[t]}</span></div>`).join('')}</div>`;
+}
+function heftHTML(t){
+  if(t==='ueber'){
+    const rows=T_ORDER.map(z=>`<tr><td><i style="--c:${T_FARBE[z]}"></i>${T_NAME[z]}</td><td>${esc(formV2(conj('fliegen','3s',z)).replace(' … ',' '))}</td><td>${esc(formV2(conj('bauen','3s',z)).replace(' … ',' '))}</td></tr>`).join('');
+    return `<span class="stamp">Hefteintrag · Deutsch · Verben</span><h2>Die sechs Zeitformen</h2>${strahl('alle')}
+    <div class="tblwrap"><table class="cj"><tr><th>Zeitform</th><th>fliegen</th><th>bauen</th></tr>${rows}</table></div>
+    <div class="rule"><b>Erzählen mit Vorzeitigkeit</b><br>Erzählung im <b>Präteritum</b> → was vorher geschah, steht im <b>Plusquamperfekt</b>.<br>Erzählung im <b>Präsens</b> → was vorher geschah, steht im <b>Perfekt</b>.</div>`;
+  }
+  const H=HEFT[t],[v1,v2]=BSP[t];
+  const kopf=`<tr><th>Person</th><th>${esc(v1)}</th><th>${esc(v2)}</th></tr>`;
+  const rows=PERS.map(p=>`<tr><td class="p">${PRON[p]}</td><td>${esc(formV2(conj(v1,p,t)).replace(' … ',' '))}</td><td>${esc(formV2(conj(v2,p,t)).replace(' … ',' '))}</td></tr>`).join('');
+  return `<span class="stamp">Hefteintrag · Deutsch · Verben</span><h2>${T_NAME[t]}</h2>${strahl(t)}
+  <div class="rule"><b>Wann?</b><br>${H.wann}</div><div class="rule"><b>Bildung</b><br>${H.bild}</div><div class="rule"><b>Signalwörter</b><br>${esc(H.sig)}</div>
+  <div class="tblwrap"><table class="cj">${kopf}${rows}</table></div>`;
+}
+function zeigeHeft(t,dann){
+  overlay((card,next)=>{
+    card.classList.add('heft');
+    card.innerHTML=heftHTML(t)+'<p class="copy">Schreibe den Eintrag sauber in dein Heft ab.</p><div class="acts"><button class="btn" id="hz">Weiter</button></div>';
+    $('hz').onclick=()=>next(dann);
+  },!!dann);
+}
+function notizbuch(){
+  overlay((card,next)=>{
+    const pool=POOL[S.set.stufe];
+    const liste=[...T_ORDER.filter(t=>pool.includes(t)),...T_ORDER.filter(t=>!pool.includes(t)),'ueber'];
+    card.innerHTML='<h2>Kommas Notizbuch</h2><p>Hier stehen die Merksätze zu allen Zeitformen. Schreibe sie in dein Heft ab, wenn deine Lehrkraft das möchte.</p><div class="nb" id="nbl"></div><div class="acts"><button class="btn" id="nbx">Schließen</button></div>';
+    liste.forEach(t=>{const b=document.createElement('button');b.innerHTML=`<span>${t==='ueber'?'Überblick: die sechs Zeitformen':T_NAME[t]}</span><small>${t==='ueber'?'Zeitstrahl und Tabelle':pool.includes(t)?'in deiner Stufe':'für später'}</small>`;b.onclick=()=>next(()=>zeigeHeft(t,notizbuch));$('nbl').appendChild(b);});
+    $('nbx').onclick=()=>next();
+  });
+}
+function siegelsammlung(){
+  overlay((card,next)=>{
+    const n=SAGEN.filter(s=>S.fertig[s.id]).length;
+    card.innerHTML=`<h2>Siegelsammlung</h2><p>Für jede gerettete Sage drückt Komma ein Siegel auf die Karteikarte. ${n} von ${SAGEN.length} Siegeln sind gesammelt.</p>${Object.keys(KREISE).map(k=>`<h3>${esc(KREISE[k].name)}</h3><div class="album" data-k="${k}"></div>`).join('')}<div class="acts"><button class="btn" id="alx">Schließen</button></div>`;
+    SAGEN.forEach(sg=>{const f=!!S.fertig[sg.id];const d=document.createElement('div');d.className='slot'+(f?'':' empty');d.innerHTML=`<div class="st"><canvas class="pix"></canvas></div><span>${f?esc(sg.siegel):esc(sg.titel)}</span>`;zeichneSiegel(d.querySelector('canvas'),sg,!f);card.querySelector(`.album[data-k="${sg.kreis}"]`).appendChild(d);});
+    $('alx').onclick=()=>next();
+  });
+}
+function soGehts(){
+  overlay((card,next)=>{
+    card.innerHTML=`<h2>So geht’s</h2>
+    <p>Im Sagenarchiv hat es durchs Dach getropft. Auf den Karteikarten ist die Tinte verlaufen – vor allem bei den Verben.</p>
+    <ol><li>Wähle unter <b>Sagen lesen</b> eine Sage aus einem der drei Regale.</li>
+    <li>Die Karteikarte zeigt die ganze Sage. Der gelbe Satz ist dran, die verschwommenen Sätze kommen noch.</li>
+    <li>Rechts steht dein Auftrag: Zeitform bestimmen, Personalform bestimmen, eine Verbform einsetzen oder umformen.</li>
+    <li>Tippe auf ein Kärtchen oder drücke die Ziffer auf der Tastatur. Bei einem Fehler gibt Komma dir einen Tipp.</li>
+    <li>Ist die Sage wieder lesbar, bekommst du ein Siegel und einen Hefteintrag.</li></ol>
+    <p>Im <b>freien Spiel</b> gibt es zehn gemischte Karteikarten aus allen Sagen.</p>
+    <div class="acts"><button class="btn" id="sx">Los geht’s</button></div>`;
+    $('sx').onclick=()=>next();
+  });
+}
+
+/* ---------- Für Lehrkräfte ---------- */
+function lehrkraefte(){
+  overlay((card,next)=>{
+    const s=S.set;
+    const r=(name,val,cur,txt,klein)=>`<label class="opt"><input type="radio" name="${name}" value="${val}" ${String(cur)===String(val)?'checked':''}><span>${txt}${klein?`<small>${klein}</small>`:''}</span></label>`;
+    const cb=(id,an,txt,klein)=>`<label class="opt"><input type="checkbox" id="${id}" ${an?'checked':''}><span>${txt}${klein?`<small>${klein}</small>`:''}</span></label>`;
+    card.innerHTML=`<h2>Für Lehrkräfte</h2><p class="copy">Alle Einstellungen gelten nur auf diesem Gerät. Es werden keine Namen und keine Ergebnisse übertragen.</p>
+    <div class="tset">
+     <fieldset><legend>Stufe</legend><div class="optrow">
+      ${r('st',1,s.stufe,'Stufe 1','Präsens (drei Verwendungen) und Futur I – wie im Schulbuch')}
+      ${r('st',2,s.stufe,'Stufe 2','Präsens, Präteritum, Perfekt, Futur I')}
+      ${r('st',3,s.stufe,'Stufe 3','alle sechs Zeitformen')}</div></fieldset>
+     <fieldset><legend>Erzählzeit der Sagen</legend><div class="optrow">
+      ${r('ez','auto',s.erz,'Automatisch','Stufe 1 im Präsens, sonst im Präteritum')}
+      ${r('ez','pr',s.erz,'Präsens','Vorzeitiges steht dann im Perfekt')}
+      ${r('ez','pt',s.erz,'Präteritum','Vorzeitiges steht dann im Plusquamperfekt')}</div></fieldset>
+     <fieldset><legend>Aufgabenarten</legend><div class="optrow">
+      ${cb('ty-zeit',s.typ.zeit,'Zeitform bestimmen')}
+      ${cb('ty-person',s.typ.person,'Personalform bestimmen','Person, Numerus, Zeitform')}
+      ${cb('ty-form',s.typ.form,'Verbform einsetzen','Lücke mit Infinitiv und Zeitform')}
+      ${cb('ty-um',s.typ.um,'Umformen','z. B. Präteritum → Perfekt, Präsens → Futur I')}</div></fieldset>
+     <fieldset><legend>Eingabe bei Lücken</legend><div class="optrow">
+      ${r('eg','kacheln',s.eingabe,'Kärtchen wählen','drei Formen zur Auswahl')}
+      ${r('eg','tippen',s.eingabe,'Selbst schreiben','Form in die Lücke tippen')}</div></fieldset>
+     <fieldset><legend>Sagenkreise</legend><div class="optrow">
+      ${Object.keys(KREISE).map(k=>cb('kr-'+k,s.kreise[k],KREISE[k].name,KREISE[k].kurz)).join('')}</div></fieldset>
+     <fieldset><legend>Hilfen und Klang</legend><div class="optrow">
+      ${cb('o-heft',s.heft,'Hefteintrag nach jeder Sage')}
+      ${cb('o-klang',s.klang,'Kurze Geräusche')}</div></fieldset>
+     <fieldset><legend>${KommaSpeicher.TITEL}</legend><div class="optrow">
+      ${r('mk','1',KommaSpeicher.darf()?'1':'0',KommaSpeicher.TEXT_AN,'Siegel, Fortschritt und Einstellungen')}
+      ${r('mk','0',KommaSpeicher.darf()?'1':'0',KommaSpeicher.TEXT_AUS,'löscht alle Spielstände der Detektei auf diesem Gerät')}</div>
+      <p class="copy" id="rstm"></p><div><button class="btn small rose" id="b-reset">Siegel und Fortschritt löschen</button></div></fieldset>
+     <fieldset><legend>Über dieses Spiel</legend><p class="copy">„Das Sagenarchiv“ von Sebastian Wolf · Lizenz CC BY-SA 4.0 · Stand: Dezember 2026. Die Sagen sind frei und gekürzt nacherzählt nach gemeinfreien Überlieferungen. Programmiert mit Unterstützung von KI (Claude, Anthropic). Idee, Inhalte und fachliche Prüfung: Sebastian Wolf. Lizenzen: www.kommakatze.de/lizenzen.html</p></fieldset>
+    </div><div class="acts"><button class="btn" id="tx">Speichern und schließen</button></div>`;
+    card.querySelectorAll('input[name=mk]').forEach(x=>x.onchange=()=>{const ja=x.value==='1';KommaSpeicher.setze(ja);if(ja)save();$('rstm').textContent=ja?'Wird auf diesem Gerät gemerkt.':'Alle Spielstände auf diesem Gerät sind gelöscht.';});
+    $('b-reset').onclick=()=>{if(!window.confirm('Alle Siegel und den Fortschritt im Sagenarchiv löschen?'))return;const set=S.set;S=neuerStand();S.set=set;try{localStorage.removeItem(KEY);}catch(e){}save();$('rstm').textContent='Siegel und Fortschritt sind gelöscht.';};
+    $('tx').onclick=()=>{
+      const v=n=>{const x=card.querySelector(`input[name=${n}]:checked`);return x?x.value:null;};
+      s.stufe=+v('st')||1;s.erz=v('ez')||'auto';s.eingabe=v('eg')||'kacheln';
+      ['zeit','person','form','um'].forEach(t=>s.typ[t]=$('ty-'+t).checked);
+      if(!Object.values(s.typ).some(Boolean))s.typ.zeit=true;
+      Object.keys(KREISE).forEach(k=>s.kreise[k]=$('kr-'+k).checked);
+      if(!Object.values(s.kreise).some(Boolean))s.kreise.bay=true;
+      s.heft=$('o-heft').checked;s.klang=$('o-klang').checked;
+      save();next(zeigeTitel);
+    };
+  });
+}
+/* Zwei Sekunden gedrückt halten öffnet das Menü */
+(function holdGate(){const b=$('b-teach'),f=b.querySelector('.fill');let st=0,raf=0;
+  const lauf=()=>{const p=Math.min(1,(performance.now()-st)/2000);f.style.width=(p*100)+'%';if(p>=1){stop();lehrkraefte();return;}raf=requestAnimationFrame(lauf);};
+  const start=e=>{e.preventDefault();st=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(lauf);};
+  const stop=()=>{cancelAnimationFrame(raf);f.style.width='0';};
+  b.addEventListener('pointerdown',start);['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+  b.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&!e.repeat)start(e);});b.addEventListener('keyup',stop);
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+})();
+
+$('b-archiv').onclick=()=>{sfx.blatt();zeigeArchiv();};
+$('b-frei').onclick=()=>{sfx.blatt();starteFrei();};
+$('b-heft').onclick=()=>{sfx.blatt();notizbuch();};
+$('b-siegel').onclick=()=>{sfx.blatt();siegelsammlung();};
+$('b-hilfe').onclick=()=>soGehts();
+zeigeTitel();
+})();
+</script>
+</body>
+</html>
